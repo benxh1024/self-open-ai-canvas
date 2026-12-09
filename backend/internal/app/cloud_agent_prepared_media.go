@@ -36,6 +36,7 @@ type cloudAgentPreparedMedia struct {
 	Input              map[string]any       `json:"input,omitempty"`
 	ResourceSignatures map[string]string    `json:"resourceSignatures,omitempty"`
 	CharacterVersions  map[string]string    `json:"characterVersions,omitempty"`
+	DramaVideoHash     string               `json:"dramaVideoHash,omitempty"`
 }
 
 func (p *cloudAgentPreparedMedia) publicView() *cloudAgentPreparedMedia {
@@ -116,10 +117,14 @@ func cloudAgentMediaDependencyHash(doc map[string]any, args cloudAgentMediaArgs)
 	edges := []any{}
 	for _, edge := range creationMaps(doc["connections"]) {
 		if stringValue(edge["toNodeId"]) == args.NodeID {
-			edges = append(edges, map[string]any{"fromNodeId": edge["fromNodeId"], "toNodeId": edge["toNodeId"], "fromPort": edge["fromPort"], "toPort": edge["toPort"], "role": edge["role"]})
+			edges = append(edges, map[string]any{"fromNodeId": edge["fromNodeId"], "toNodeId": edge["toNodeId"], "fromHandleId": edge["fromHandleId"], "toHandleId": edge["toHandleId"], "relation": edge["relation"], "storyboardRowId": edge["storyboardRowId"]})
 		}
 	}
-	return creationHash(map[string]any{"version": 2, "target": targetInput, "bindings": bindings, "source": source, "edges": edges}), nil
+	var rows [][2]string
+	for _, output := range cloudAgentBoundStoryboardOutputs(doc, args) {
+		rows = append(rows, [2]string{output.scriptID, output.rowID})
+	}
+	return creationHash(map[string]any{"version": 3, "target": targetInput, "bindings": bindings, "source": source, "edges": edges, "storyboardOutputs": rows}), nil
 }
 
 func cloudAgentResourceSignature(resource *model.Resource) string {
@@ -198,6 +203,9 @@ func prepareCloudAgentMediaApproval(repo *repository.Repository, userID string, 
 	}
 	prepared := &cloudAgentPreparedMedia{Version: 1, GenerationID: newID(), DependencyHash: dependency, ResolvedHash: resolved, QuoteHash: cloudAgentQuoteHash(order), Input: request.Input, ResourceSignatures: map[string]string{}, Quote: cloudAgentMediaQuote{ID: newID(), ExpiresAt: time.Now().UTC().Add(cloudAgentMediaQuoteLifetime)}}
 	prepared.CharacterVersions = plan.Args.CharacterVersions
+	if plan.Args.dramaVideo != nil {
+		prepared.DramaVideoHash = plan.Args.dramaVideo.Hash
+	}
 	if order != nil {
 		prepared.Quote.AmountMicrocredits, prepared.Quote.BillingMode = order.AmountMicrocredits, order.BillingMode
 		prepared.Quote.PriceVersion, prepared.Quote.PriceTierID, prepared.Quote.PriceTierVersion = order.PriceVersion, order.PriceTierID, order.PriceTierVersion

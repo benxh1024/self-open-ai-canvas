@@ -238,7 +238,7 @@ func (r *Repository) APICallLogTasks(ids []string) ([]model.Task, error) {
 func (r *Repository) LatestProviderRequestIDForTask(taskID string) (string, error) {
 	var log model.ApiCallLog
 	err := r.db.Select("provider_request_id").
-		Where("task_id = ? AND provider_request_id <> ''", taskID).
+		Where("task_id = ? AND request_kind = 'create' AND provider_request_id <> ''", taskID).
 		Order("created_at desc").
 		First(&log).Error
 	return strings.TrimSpace(log.ProviderRequestID), err
@@ -255,7 +255,7 @@ func (r *Repository) LatestProviderRequestIDsForTasks(taskIDs []string) (map[str
 	}
 	var logs []model.ApiCallLog
 	err := r.db.Select("task_id", "provider_request_id", "created_at").
-		Where("task_id IN ? AND provider_request_id <> ''", taskIDs).
+		Where("task_id IN ? AND request_kind = 'create' AND provider_request_id <> ''", taskIDs).
 		Order("created_at desc").
 		Find(&logs).Error
 	if err != nil {
@@ -299,7 +299,7 @@ func (r *Repository) LatestAPICallForTask(taskID string) (model.ApiCallLog, erro
 		return model.ApiCallLog{}, nil
 	}
 	var log model.ApiCallLog
-	err := r.db.Select("status,status_code,error_code,error").Where("task_id = ? AND request_kind <> ?", taskID, "poll").
+	err := r.db.Select("status,status_code,error_code,error,provider_status").Where("task_id = ? AND request_kind <> ?", taskID, "poll").
 		Order("created_at DESC").Limit(1).Find(&log).Error
 	return log, err
 }
@@ -350,7 +350,7 @@ func visibleAPICallLogQuery(query *gorm.DB) *gorm.DB {
 
 func (r *Repository) AsyncMediaAPICallRoot(log model.ApiCallLog) (*model.ApiCallLog, error) {
 	var root model.ApiCallLog
-	query := r.db.Where("capability = ? AND request_kind = ?", log.Capability, "create")
+	query := r.db.Where("capability = ? AND request_kind = ? AND method <> ?", log.Capability, "create", "INTERNAL")
 	if log.TaskID != "" {
 		query = query.Where("task_id = ?", log.TaskID)
 	} else {

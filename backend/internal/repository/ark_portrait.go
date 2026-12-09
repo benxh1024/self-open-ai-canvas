@@ -217,26 +217,14 @@ func settleArkGroupOrder(tx *gorm.DB, orderID string, note string) error {
 	if order.Scene != model.BillingSceneArkAssetGroup || (order.Status != model.BillingStatusReserved && order.Status != model.BillingStatusRunning) {
 		return ErrBillingStateConflict
 	}
-	updated := tx.Model(&model.CreditAccount{}).
-		Where("user_id = ? AND reserved_microcredits >= ?", order.UserID, order.AmountMicrocredits).
-		Updates(map[string]any{
-			"reserved_microcredits": gorm.Expr("reserved_microcredits - ?", order.AmountMicrocredits),
-			"version":               gorm.Expr("version + 1"),
-			"updated_at":            time.Now(),
-		})
-	if updated.Error != nil {
-		return updated.Error
-	}
-	if updated.RowsAffected != 1 {
-		return errors.New("reserved credit balance is inconsistent")
-	}
-	var account model.CreditAccount
-	if err := tx.First(&account, "user_id = ?", order.UserID).Error; err != nil {
+	settlement, err := settleOrderPools(tx, order, order.AmountMicrocredits, order.AmountMicrocredits, false, "reserved credit balance is inconsistent", "reserved credit balance is inconsistent")
+	if err != nil {
 		return err
 	}
+	account := settlement.Account
 	now := time.Now()
 	if err := tx.Model(&model.BillingOrder{}).Where("id = ?", order.ID).Updates(map[string]any{
-		"status": model.BillingStatusSettled, "actual_amount_microcredits": order.AmountMicrocredits, "settled_at": &now, "updated_at": now,
+		"status": model.BillingStatusSettled, "actual_amount_microcredits": order.AmountMicrocredits, "image_actual_microcredits": settlement.Actual.Image, "video_actual_microcredits": settlement.Actual.Video, "settled_at": &now, "updated_at": now,
 	}).Error; err != nil {
 		return err
 	}
@@ -245,7 +233,7 @@ func settleArkGroupOrder(tx *gorm.DB, orderID string, note string) error {
 		UserID:                     order.UserID,
 		Type:                       model.CreditLedgerConsume,
 		AmountMicrocredits:         -order.AmountMicrocredits,
-		ReservedDeltaMicrocredits:  -order.AmountMicrocredits,
+		ReservedDeltaMicrocredits:  -settlement.OrderReserved.General,
 		AvailableAfterMicrocredits: account.AvailableMicrocredits,
 		ReservedAfterMicrocredits:  account.ReservedMicrocredits,
 		BillingOrderID:             order.ID,
@@ -266,28 +254,15 @@ func refundArkGroupOrder(tx *gorm.DB, orderID string, note string) error {
 	if order.Scene != model.BillingSceneArkAssetGroup {
 		return ErrBillingStateConflict
 	}
-	updated := tx.Model(&model.CreditAccount{}).
-		Where("user_id = ? AND reserved_microcredits >= ?", order.UserID, order.AmountMicrocredits).
-		Updates(map[string]any{
-			"available_microcredits": gorm.Expr("available_microcredits + ?", order.AmountMicrocredits),
-			"reserved_microcredits":  gorm.Expr("reserved_microcredits - ?", order.AmountMicrocredits),
-			"version":                gorm.Expr("version + 1"),
-			"updated_at":             time.Now(),
-		})
-	if updated.Error != nil {
-		return updated.Error
-	}
-	if updated.RowsAffected != 1 {
-		return errors.New("reserved credit balance is inconsistent")
-	}
-	var account model.CreditAccount
-	if err := tx.First(&account, "user_id = ?", order.UserID).Error; err != nil {
+	account, released, err := refundReservedOrderPools(tx, order)
+	if err != nil {
 		return err
 	}
+	refundTotal := released.total()
 	now := time.Now()
 	note = truncateArkNote(note)
 	if err := tx.Model(&model.BillingOrder{}).Where("id = ?", order.ID).Updates(map[string]any{
-		"status": model.BillingStatusRefunded, "error": note, "refunded_amount_microcredits": order.AmountMicrocredits, "refunded_at": &now, "updated_at": now,
+		"status": model.BillingStatusRefunded, "error": note, "refunded_amount_microcredits": refundTotal, "refunded_at": &now, "updated_at": now,
 	}).Error; err != nil {
 		return err
 	}
@@ -295,9 +270,9 @@ func refundArkGroupOrder(tx *gorm.DB, orderID string, note string) error {
 		ID:                         newRepositoryID(),
 		UserID:                     order.UserID,
 		Type:                       model.CreditLedgerRefund,
-		AmountMicrocredits:         order.AmountMicrocredits,
-		AvailableDeltaMicrocredits: order.AmountMicrocredits,
-		ReservedDeltaMicrocredits:  -order.AmountMicrocredits,
+		AmountMicrocredits:         refundTotal,
+		AvailableDeltaMicrocredits: released.General,
+		ReservedDeltaMicrocredits:  -released.General,
 		AvailableAfterMicrocredits: account.AvailableMicrocredits,
 		ReservedAfterMicrocredits:  account.ReservedMicrocredits,
 		BillingOrderID:             order.ID,
@@ -719,4 +694,34 @@ func (r *Repository) AssetRefsByIDPrefix(prefix string) ([]model.Asset, error) {
 	escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(prefix)
 	err := r.db.Select("id", "user_id").Where("id LIKE ? ESCAPE '\\'", escaped+"%").Find(&assets).Error
 	return assets, err
+}
+
+// ActiveArkPortraitAssetIDForResource 返回用户自建有效素材组中已通过审核的方舟素材 ID。
+func (r *Repository) ActiveArkPortraitAssetIDForResource(userID, resourceID, site, region, projectName string, now time.Time) (string, error) {
+	var row struct {
+		ArkAssetID string
+	}
+	err := r.db.Table("ark_portrait_assets").
+		Select("ark_portrait_assets.ark_asset_id AS ark_asset_id").
+		Joins("JOIN ark_portrait_groups ON ark_portrait_groups.id = ark_portrait_assets.group_id").
+		Where(
+			"ark_portrait_assets.user_id = ? AND ark_portrait_assets.resource_id = ? AND ark_portrait_assets.status = ? AND ark_portrait_assets.ark_asset_id <> '' AND ark_portrait_groups.site = ? AND ark_portrait_groups.region = ? AND ark_portrait_groups.project_name = ? AND (ark_portrait_groups.expires_at IS NULL OR ark_portrait_groups.expires_at > ?)",
+			userID, resourceID, "active", site, region, projectName, now,
+		).
+		Order("ark_portrait_assets.updated_at desc").
+		Limit(1).
+		Scan(&row).Error
+	return strings.TrimSpace(row.ArkAssetID), err
+}
+
+// UserImageAssetPayloadsForResource 返回用户素材库中引用指定资源且包含 arkAssetId 的图片素材载荷。
+func (r *Repository) UserImageAssetPayloadsForResource(userID, resourceID string) ([]string, error) {
+	resourceFilter := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(`"resource:` + resourceID + `"`)
+	var payloads []string
+	err := r.db.Model(&model.Asset{}).
+		Where("user_id = ? AND kind = ? AND status <> ? AND payload_json LIKE ? ESCAPE '\\' AND payload_json LIKE ?",
+			userID, "image", model.AssetVersionStatusArchived, "%"+resourceFilter+"%", `%"arkAssetId"%`).
+		Order("updated_at desc").
+		Pluck("payload_json", &payloads).Error
+	return payloads, err
 }

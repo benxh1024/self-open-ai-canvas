@@ -50,7 +50,12 @@ func lateAssetRun(svc *Service, project *model.Project, productionRow *model.Dra
 	return &dramaRun{s: svc, project: project, production: productionRow, settings: parseDramaSettings(productionRow.SettingsJSON), active: map[string]bool{}}
 }
 
-func extractJob(jobs []model.DramaJob) *model.DramaJob {
+func extractJob(t *testing.T, run *dramaRun, episodeID string) *model.DramaJob {
+	t.Helper()
+	jobs, err := run.s.repo.ActiveDramaEpisodeJobs(run.project.ID, episodeID, -1)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for i := range jobs {
 		if jobs[i].Kind == model.DramaJobCastExtract {
 			return &jobs[i]
@@ -78,7 +83,7 @@ func TestLateAssetsExtractFromCurrentEpisodeScript(t *testing.T) {
 	shots := []production.ScriptShot{
 		{Scene: "县招待所大堂", Characters: []string{"周大明", "张维民"}, Props: []string{"铜壳收音机"}, Speaker: "张维民", Dialogue: "这台机器还能修。", Action: "张维民提着收音机走进大堂", SourceQuote: "张维民身材魁梧，国字脸"},
 	}
-	if err := run.applyScriptShots(episode, shots, nil, production.ScriptEpisode{}, false); err != nil {
+	if err := run.applyScriptShots(episode, shots, nil, production.ScriptEpisode{}, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	casts, err := svc.repo.DramaCasts(project.ID)
@@ -107,7 +112,7 @@ func TestLateAssetsExtractFromCurrentEpisodeScript(t *testing.T) {
 	if zhou.Appearance != hero.Appearance {
 		t.Fatalf("existing appearance must stay intact: %q", zhou.Appearance)
 	}
-	job := extractJob(run.newJobs)
+	job := extractJob(t, run, episode.ID)
 	if job == nil {
 		t.Fatal("empty late stubs must enqueue a cast_extract job")
 	}
@@ -151,6 +156,76 @@ func TestLateAssetsExtractFromCurrentEpisodeScript(t *testing.T) {
 	}
 }
 
+func TestLateAssetDraftQueuesInAutoMode(t *testing.T) {
+	svc, _, project, episode, _ := setupLateAssetDrama(t, DramaMediaAuto)
+	productionRow, err := svc.repo.DramaProduction(project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := lateAssetRun(svc, project, productionRow)
+	shots := []production.ScriptShot{{Scene: "县招待所", Characters: []string{"张维民"}, Action: "走进大厅"}}
+	hints := []production.ScriptCast{{Kind: "character", Name: "张维民", Appearance: "魁梧中年，藏青色中山装"}}
+	if err := run.applyScriptShots(episode, shots, hints, production.ScriptEpisode{}, false, &dramaRewriteSteps{}); err != nil {
+		t.Fatal(err)
+	}
+	casts, err := svc.repo.DramaCasts(project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var late model.DramaCast
+	for _, cast := range casts {
+		if cast.Name == "张维民" {
+			late = cast
+			break
+		}
+	}
+	if late.ID == "" || late.ImageStatus != model.DramaMediaQueued {
+		t.Fatalf("released rewritten asset should enter the image queue immediately: %+v", late)
+	}
+	run = lateAssetRun(svc, project, productionRow)
+	if err := run.loadCasts(); err != nil {
+		t.Fatal(err)
+	}
+	if err := run.plan(); err != nil {
+		t.Fatal(err)
+	}
+	if !imageJobFor(run.newJobs, late.ID) {
+		t.Fatalf("automatic mode must queue a rewritten asset image: %+v", run.newJobs)
+	}
+	for _, job := range run.newJobs {
+		if job.CastID != late.ID {
+			continue
+		}
+		if _, skip, err := run.submitCastImage(&job); err != nil || skip {
+			t.Fatalf("automatic mode must submit a rewritten asset image: skip=%v err=%v", skip, err)
+		}
+		return
+	}
+	t.Fatal("queued rewritten asset job was not found")
+}
+
+func TestAutoModeQueuesLegacyDraftAsset(t *testing.T) {
+	svc, _, project, _, _ := setupLateAssetDrama(t, DramaMediaAuto)
+	productionRow, err := svc.repo.DramaProduction(project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := model.DramaCast{ID: newID(), ProjectID: project.ID, Kind: "prop", Name: "旧版本道具", Appearance: "铜制工具箱", ImageStatus: model.DramaMediaDraft, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	if err := svc.repo.CreateDramaCasts([]model.DramaCast{legacy}); err != nil {
+		t.Fatal(err)
+	}
+	run := lateAssetRun(svc, project, productionRow)
+	if err := run.loadCasts(); err != nil {
+		t.Fatal(err)
+	}
+	if err := run.plan(); err != nil {
+		t.Fatal(err)
+	}
+	if !imageJobFor(run.newJobs, legacy.ID) {
+		t.Fatalf("automatic mode must recover a legacy draft asset: %+v", run.newJobs)
+	}
+}
+
 func TestLateAssetEmptyExtractDoesNotQueueImage(t *testing.T) {
 	svc, _, project, episode, hero := setupLateAssetDrama(t, DramaMediaAuto)
 	productionRow, err := svc.repo.DramaProduction(project.ID)
@@ -161,10 +236,10 @@ func TestLateAssetEmptyExtractDoesNotQueueImage(t *testing.T) {
 	shots := []production.ScriptShot{
 		{Scene: "后院", Characters: []string{"路过的路人"}, Action: "有人从门口走过"},
 	}
-	if err := run.applyScriptShots(episode, shots, nil, production.ScriptEpisode{}, false); err != nil {
+	if err := run.applyScriptShots(episode, shots, nil, production.ScriptEpisode{}, false, nil); err != nil {
 		t.Fatal(err)
 	}
-	job := extractJob(run.newJobs)
+	job := extractJob(t, run, episode.ID)
 	if job == nil {
 		t.Fatal("missing extract job")
 	}
@@ -224,10 +299,10 @@ func TestLateAssetHintsSkipExtractAndKeepExisting(t *testing.T) {
 		{Kind: "scene", Name: "周家小院", Appearance: "堆满零件的小院"},
 		{Kind: "character", Name: "周大明", Appearance: "试图改写已有外貌"},
 	}
-	if err := run.applyScriptShots(episode, shots, hints, production.ScriptEpisode{}, false); err != nil {
+	if err := run.applyScriptShots(episode, shots, hints, production.ScriptEpisode{}, false, nil); err != nil {
 		t.Fatal(err)
 	}
-	if extractJob(run.newJobs) != nil {
+	if extractJob(t, run, episode.ID) != nil {
 		t.Fatalf("complete hints should not enqueue extract: %+v", run.newJobs)
 	}
 	casts, err := svc.repo.DramaCasts(project.ID)

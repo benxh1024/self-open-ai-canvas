@@ -20,8 +20,13 @@
     "newapi-channel-2",
     "bailian-minimax-video",
     "minimax-h3-image",
+    "minimax-speech",
+    "evolink-seed-audio",
+    "volcengine-ark-audio",
     "system-update",
     "protocol-plugins",
+    "request-protocols",
+    "official-video-protocols",
     "canvas-data-structure",
     "canvas-operations-sync"
   ]

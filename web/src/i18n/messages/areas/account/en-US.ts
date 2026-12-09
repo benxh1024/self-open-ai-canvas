@@ -83,6 +83,7 @@ export const enUS: DeepStringRecord<typeof zhCN> = {
             filterActive: "Filters applied",
             reset: "Reset",
             searchAndFilter: "Search and filter",
+            clearSearch: "Clear search",
         },
         pagination: {
             item: "items",
@@ -127,7 +128,7 @@ export const enUS: DeepStringRecord<typeof zhCN> = {
         oss: {
             loadFailed: "Failed to load personal object storage settings",
             loginRequired: "Sign in to configure personal object storage.",
-            s3NotAllowed: "The platform administrator has not enabled personal S3-compatible storage",
+            s3NotAllowed: "The platform administrator has not enabled personal object storage",
             enabledSuccess: "Personal object storage is enabled. New uploads will use it first.",
             disabledSuccess: "Personal object storage is disabled. New uploads will use platform storage.",
             saveFailed: "Failed to save personal object storage settings",
@@ -255,6 +256,7 @@ export const enUS: DeepStringRecord<typeof zhCN> = {
             paymentSource: "Top-up channel: {{channel}}",
             adminAdjustment: "Admin adjustment",
             signupBonus: "Sign-up reward",
+            teamTransfer: "Team credit transfer",
             checkinBonus: "Check-in reward",
             redeem: "Code redemption",
             referral: "Referral commission",

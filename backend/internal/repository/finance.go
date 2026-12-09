@@ -12,15 +12,16 @@ import (
 )
 
 var (
-	ErrInsufficientCredits     = errors.New("积分不足，请先充值")
-	ErrRedeemCodeInvalid       = errors.New("兑换码无效或已使用")
-	ErrActiveTaskLimit         = errors.New("同时进行的任务数已达上限，请等待已有任务完成")
-	ErrTaskNotRetryable        = errors.New("该任务当前状态不支持重试")
-	ErrTaskBillingReview       = errors.New("上一次调用费用仍需核对")
-	ErrBillingStateConflict    = errors.New("计费状态已变化，请刷新后重试")
-	ErrBillingUsageUnavailable = errors.New("暂时无法获取用量，计费未完成")
-	ErrBillingChargeLimit      = errors.New("本次费用超过授权上限，已拒绝扣费")
-	ErrChannelModelInUse       = errors.New("该渠道模型正在被使用，无法删除或停用")
+	ErrInsufficientCredits        = errors.New("积分不足，请先充值")
+	ErrRedeemCodeInvalid          = errors.New("兑换码无效或已使用")
+	ErrRedeemBatchAlreadyRedeemed = errors.New("该批次兑换码每个账号限兑换一次")
+	ErrActiveTaskLimit            = errors.New("同时进行的任务数已达上限，请等待已有任务完成")
+	ErrTaskNotRetryable           = errors.New("该任务当前状态不支持重试")
+	ErrTaskBillingReview          = errors.New("上一次调用费用仍需核对")
+	ErrBillingStateConflict       = errors.New("计费状态已变化，请刷新后重试")
+	ErrBillingUsageUnavailable    = errors.New("暂时无法获取用量，计费未完成")
+	ErrBillingChargeLimit         = errors.New("本次费用超过授权上限，已拒绝扣费")
+	ErrChannelModelInUse          = errors.New("该渠道模型正在被使用，无法删除或停用")
 )
 
 // 先抢占唯一业务键再更新账户，确保注册和签到奖励在多实例并发下只入账一次。
@@ -88,7 +89,7 @@ func (r *Repository) CreditAccounts(userIDs []string) ([]model.CreditAccount, er
 func (r *Repository) CreditLedger(userID string, entryType string, limit int, offset int) ([]model.CreditLedgerEntry, int64, error) {
 	var items []model.CreditLedgerEntry
 	var total int64
-	query := r.db.Model(&model.CreditLedgerEntry{}).Where("user_id = ? AND type <> ?", userID, model.CreditLedgerReserve)
+	query := r.db.Model(&model.CreditLedgerEntry{}).Where("account_id = ? AND type <> ?", model.PersonalCreditAccountID(userID), model.CreditLedgerReserve)
 	switch entryType {
 	case "income":
 		query = query.Where("type IN ?", []model.CreditLedgerType{model.CreditLedgerRedeem, model.CreditLedgerAdminGrant, model.CreditLedgerAdminAdjust, model.CreditLedgerSignupBonus, model.CreditLedgerCheckinBonus})
@@ -225,7 +226,7 @@ func (r *Repository) RetryTaskWithBilling(userID string, prepared *model.Task, o
 			"provider_cancel_requested_at": nil, "provider_cancelled_at": nil, "provider_cancel_next_check_at": nil,
 			"route_run":                 gorm.Expr("route_run + ?", 1),
 			"logical_model_revision_id": prepared.LogicalModelRevisionID, "route_id": prepared.RouteID,
-			"channel_model_id": prepared.ChannelModelID, "input_json": prepared.InputJSON,
+			"channel_model_id": prepared.ChannelModelID, "input_json": prepared.InputJSON, "protocol_binding_json": prepared.ProtocolBindingJSON,
 			"model": prepared.Model, "provider": prepared.Provider,
 			"lease_owner": "", "lease_expires_at": nil, "updated_at": time.Now(),
 		}

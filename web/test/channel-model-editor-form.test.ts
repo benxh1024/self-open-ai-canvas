@@ -146,6 +146,17 @@ describe("channel model editor drafts", () => {
         expect(second.modelKey).toBe("");
         expect(second.tags).toEqual([]);
     });
+    test("未绑定的旧模型预选当前发行版，显式绑定不因缺失或升级被替换", () => {
+        const family = definition("autodl-comfyui", "video");
+        const previous = { pluginId: family.value, version: "2.5.0", create: family.create, sha256: "a".repeat(64), current: false };
+        const current = { ...previous, version: "2.5.1", sha256: "b".repeat(64), current: true };
+        const catalog = [{ ...family, releases: [previous, current] }];
+        const model = { modelKey: "minimax_h3_zm_u30", capability: "video", protocol: family.value, priceTiers: [] } as ChannelModel;
+        expect(initialChannelModelValues(model, catalog).protocolRelease).toBe(current.sha256);
+        for (const digest of [previous.sha256, "c".repeat(64)]) {
+            expect(initialChannelModelValues({ ...model, protocolRelease: digest }, catalog).protocolRelease).toBe(digest);
+        }
+    });
     test("duplicate drafts clear model IDs and inherited tier IDs while preserving custom routing and configuration", () => {
         const tier = (id: string, providerModelKey: string, unitPriceMicrocredits: number): ChannelModelPriceTier => ({
             id,
@@ -361,7 +372,8 @@ test("admin lazy routes share a persistent boundary instead of replaying page lo
     const shell = await Bun.file(new URL("../src/pages/admin/components/admin-shell.tsx", import.meta.url)).text();
     const pages = await Bun.file(new URL("../src/pages/admin/admin-route-pages.tsx", import.meta.url)).text();
     const css = await Bun.file(new URL("../src/styles/admin-ui.css", import.meta.url)).text();
-    const admin = router.slice(router.indexOf('path: "/admin"'), router.indexOf('{ path: "*"'));
+    const adminStart = router.indexOf('path: "/admin"');
+    const admin = router.slice(adminStart, router.indexOf('{ path: "*"', adminStart));
     expect(admin.match(/deferred\(/g)).toHaveLength(1);
     expect(shell).toMatch(/<Suspense[^]*?<Outlet \/>\s*<\/Suspense>/);
     expect(pages).not.toContain("<Suspense");

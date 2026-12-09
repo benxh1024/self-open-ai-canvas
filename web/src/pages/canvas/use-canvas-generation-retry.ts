@@ -1,4 +1,5 @@
 import { translate } from "@/i18n";
+import { canvasAudioTaskInput } from "./canvas-media-generation-executors";
 import { hasSkillLibraryAccess } from "@/lib/skill-access";
 import { useCallback, type Dispatch, type SetStateAction } from "react";
 import { App } from "antd";
@@ -336,7 +337,7 @@ export function useCanvasGenerationRetry({
                 message.warning(translate("canvasPage.retry.notRetryable"));
                 return;
             }
-            const sourceNode = findRetrySourceNode(node.id, nodesRef.current, connectionsRef.current) || node;
+            const sourceNode = node.type === CanvasNodeType.Video && node.metadata?.videoReferenceMode ? node : findRetrySourceNode(node.id, nodesRef.current, connectionsRef.current) || node;
             const batchRoot = node.metadata?.batchRootId ? nodesRef.current.find((item) => item.id === node.metadata?.batchRootId) : null;
             const savedImageMetadata = node.type === CanvasNodeType.Image ? { ...batchRoot?.metadata, ...node.metadata } : undefined;
             const hasSavedImageMetadata = Boolean(savedImageMetadata?.generationType);
@@ -403,7 +404,7 @@ export function useCanvasGenerationRetry({
                 }
             }
             const prompt = (context?.characterReferences.length ? context.prompt : savedImageMetadata?.prompt || context?.prompt || "").trim();
-            if (!prompt) {
+            if (!prompt && !generationConfig.videoDraftMode) {
                 message.warning(translate("canvasPage.retry.promptMissing"));
                 return;
             }
@@ -462,7 +463,7 @@ export function useCanvasGenerationRetry({
                     return;
                 }
             }
-            const storedVideoImages = node.type === CanvasNodeType.Video && !context?.referenceImages.length ? await resolveStoredReferenceImages(node.metadata?.references) : [];
+            const storedVideoImages = node.type === CanvasNodeType.Video && !node.metadata?.videoReferenceMode && !context?.referenceImages.length ? await resolveStoredReferenceImages(node.metadata?.references) : [];
             if (storedVideoImages === null) {
                 markMissingReferences(node.id, setNodes);
                 message.error(translate("canvasPage.retry.referenceLost"));
@@ -483,6 +484,7 @@ export function useCanvasGenerationRetry({
                       }
                     : undefined;
 
+            const retryContext = node.metadata?.taskId ? await createGenerationRetryContext(node.metadata.taskId, node.metadata.attemptGroupId) : {};
             setRunningNodeId(node.id);
             // 新尝试必须清掉上一次的任务字段，否则卡片会沿用旧 taskCreatedAt 继续计时。
             setNodes((current) =>
@@ -503,7 +505,6 @@ export function useCanvasGenerationRetry({
                 ),
             );
             const controller = startGenerationRequest(node.id, sourceNode.id, node.id);
-            const retryContext = node.metadata?.taskId ? await createGenerationRetryContext(node.metadata.taskId, node.metadata.attemptGroupId) : {};
             const runAndConsumeRetry = async (input: Parameters<typeof runBackendCanvasGenerationTask>[0]) => {
                 await runCanvasGenerationTaskToConsumer(
                     { ...input, ...retryContext },
@@ -548,6 +549,7 @@ export function useCanvasGenerationRetry({
                                           generateAudio: generationConfig.videoGenerateAudio,
                                           watermark: generationConfig.videoWatermark,
                                           ...videoGenerationMetadata,
+                                          ...(generationConfig.videoDraftMode ? { videoDraftStage: "draft_generating" as const, videoDraftSourceTaskId: undefined, videoDraftResolution: undefined, videoDraftError: undefined } : {}),
                                           ...styleMetadata,
                                           ...skillMetadata,
                                           references: videoContext ? generationReferenceUrls(videoContext) : item.metadata?.references,
@@ -586,10 +588,16 @@ export function useCanvasGenerationRetry({
                         projectId,
                         nodeId: node.id,
                         mode: "audio",
-                        prompt,
+                        ...canvasAudioTaskInput(generationConfig, prompt, context!),
                         config: generationConfig,
                         signal: controller.signal,
-                        metadata: { retry: true, sourceNodeId: sourceNode.id, resolvedCharacterVersions: context?.resolvedCharacterVersions || [], resolvedCharacterVoiceKey: context?.resolvedCharacterVoices[0]?.voiceKey },
+                        metadata: {
+                            retry: true,
+                            sourceNodeId: sourceNode.id,
+                            audioVoiceBindings: sourceNode.metadata?.audioVoiceBindings,
+                            resolvedCharacterVersions: context!.resolvedCharacterVersions,
+                            resolvedCharacterVoiceKey: context!.resolvedCharacterVoices[0]?.voiceKey,
+                        },
                     });
                     return;
                 }

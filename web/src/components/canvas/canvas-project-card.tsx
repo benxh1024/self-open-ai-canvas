@@ -1,3 +1,4 @@
+import { workspacePath } from "@/lib/workspace-routes";
 import { Check, Clapperboard, CloudUpload, Download, FileText, Frame, Image as ImageIcon, MoreHorizontal, Music2, Pencil, Play, Plus, Settings2, SquareDashed, Trash2, Video, X, Blocks } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router";
@@ -5,7 +6,7 @@ import { App, Dropdown, Input } from "antd";
 
 import { useCanvasStore, type CanvasProject } from "@/stores/canvas/use-canvas-store";
 import { useCanvasUiStore } from "@/stores/canvas/use-canvas-ui-store";
-import { exportCanvasProjects } from "@/lib/canvas/canvas-export";
+import { useCanvasExport } from "./use-canvas-export";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 import { resourceFileUrl, resourceIdFromStorageKey } from "@/services/api/resources";
 import { resolveBackendApiUrl } from "@/stores/use-config-store";
@@ -34,6 +35,7 @@ export function CanvasCreateCard({ disabled, onClick }: { disabled?: boolean; on
 
 export function CanvasProjectCard({ project, projectName, variant = "library", readOnly = false, footer }: { project: CanvasProject; projectName?: string; variant?: "library" | "recent"; readOnly?: boolean; footer?: ReactNode }) {
     const { message } = App.useApp();
+    const { exporting, exportProjects, canTransfer, transferHint } = useCanvasExport();
     const navigate = useNavigate();
     const [searchParams] = useSearchParams();
     const renameProject = useCanvasStore((state) => state.renameProject);
@@ -47,7 +49,7 @@ export function CanvasProjectCard({ project, projectName, variant = "library", r
     const setDeleteIds = useCanvasUiStore((state) => state.setDeleteProjectIds);
     const editing = editingId === project.id;
     const selected = selectedIds.includes(project.id);
-    const open = () => navigate(`/canvas/${project.id}${searchParams.toString() ? `?${searchParams.toString()}` : ""}`);
+    const open = () => navigate(workspacePath(`/canvas/${project.id}${searchParams.size ? `?${searchParams}` : ""}`));
     const saveTitle = async () => {
         stopEditing();
         if (!hasRemoteUserDataSyncSession()) {
@@ -129,7 +131,13 @@ export function CanvasProjectCard({ project, projectName, variant = "library", r
                                 menu={{
                                     onClick: ({ domEvent }) => domEvent.stopPropagation(),
                                     items: [
-                                        { key: "export", icon: <Download className="size-3.5" />, label: "导出画布", onClick: () => void exportCanvasProjects([project], project.title || "画布") },
+                                        {
+                                            key: "export",
+                                            icon: <Download className="size-3.5" />,
+                                            label: <span title={transferHint}>导出画布</span>,
+                                            disabled: exporting || !canTransfer,
+                                            onClick: () => void exportProjects(async () => [project], project.title || "画布"),
+                                        },
                                         { type: "divider" },
                                         { key: "delete", danger: true, icon: <Trash2 className="size-3.5" />, label: "删除", onClick: () => setDeleteIds([project.id]) },
                                     ],

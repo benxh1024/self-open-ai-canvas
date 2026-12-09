@@ -56,7 +56,7 @@ func TestDramaRegeneratedVideoAfterEarlierShotDeletion(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := svc.repo.RequestDramaSegmentVideos(project, episode.ID, []int{1}, nil); err != nil {
+			if _, err := svc.repo.RequestDramaSegmentWork(project, episode.ID, []int{1}, model.DramaJobSegmentVideo, nil); err != nil {
 				t.Fatal(err)
 			}
 			target, err := svc.repo.DramaSegment(project, "target")
@@ -84,7 +84,7 @@ func TestDramaRegeneratedVideoAfterEarlierShotDeletion(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "regenerate-earlier":
-				if err := svc.repo.RequestDramaSegmentVideos(project, episode.ID, []int{0}, nil); err != nil {
+				if _, err := svc.repo.RequestDramaSegmentWork(project, episode.ID, []int{0}, model.DramaJobSegmentVideo, nil); err != nil {
 					t.Fatal(err)
 				}
 			case "edit-own":
@@ -143,5 +143,53 @@ func TestDramaRegeneratedVideoAfterEarlierShotDeletion(t *testing.T) {
 				t.Fatalf("paid result not preserved: %+v %v", takes, err)
 			}
 		})
+	}
+}
+
+func TestDramaPaidVideoResultRemainsVisibleAfterRevisionChange(t *testing.T) {
+	svc, fake := newDramaTestService(t)
+	summary := createTestDrama(t, svc, DramaReviewAuto)
+	projectID := summary.Project.ID
+	runDramaTicks(t, svc, projectID, 20)
+	summary, err := svc.DramaSummary("usr-drama", projectID)
+	if err != nil || len(summary.Episodes) == 0 {
+		t.Fatalf("load generated episode: %+v %v", summary.Episodes, err)
+	}
+	episodeID := summary.Episodes[0].ID
+	segments, err := svc.repo.DramaSegments(episodeID)
+	if err != nil || len(segments) == 0 {
+		t.Fatalf("load segments: %+v %v", segments, err)
+	}
+	segment := segments[0]
+	submittedRevision := segment.Revision
+	if err := svc.repo.UpdateDramaSegmentFields(segment.ID, map[string]any{
+		"revision":                  submittedRevision + 1,
+		"video_status":              model.DramaMediaStale,
+		"video_resource_id":         "",
+		"video_content_duration_ms": 0,
+		"tail_frame_resource_id":    "",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	resourceID := fake.resource("usr-drama", "video", "video/mp4")
+	payload, err := json.Marshal(dramaRevisionPayload{Revision: submittedRevision, Seconds: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := &model.Task{ID: "paid-stale-video", Prompt: "paid video", ResultJSON: `{"mode":"video","video":{"resourceId":"` + resourceID + `"}}`}
+	run := &dramaRun{s: svc, project: &summary.Project}
+	if err := run.applySegmentVideo(&model.DramaJob{ShotID: segment.ID, PayloadJSON: string(payload)}, task); err != nil {
+		t.Fatal(err)
+	}
+	current, err := svc.repo.DramaSegment(projectID, segment.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.VideoResourceID != resourceID || current.VideoStatus != model.DramaMediaStale {
+		t.Fatalf("paid result must remain visible as a stale video: %+v", current)
+	}
+	takes, err := svc.repo.DramaTakes(projectID, segment.ID, "video", 10)
+	if err != nil || len(takes) == 0 || takes[0].ResourceID != resourceID {
+		t.Fatalf("paid stale result was not retained: %+v %v", takes, err)
 	}
 }

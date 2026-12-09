@@ -42,7 +42,7 @@ func skillFeedbackFixture(t *testing.T, packs map[string]map[string]string) (*Se
 		}
 		ids[name] = created.SkillID
 	}
-	pool, err := s.cloudAgentBuildSkillPool("user", "", nil, defaultCloudAgentContextBudget())
+	pool, err := s.cloudAgentBuildSkillPool("user", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,6 +99,9 @@ func TestCloudAgentSkillEntryDocumentIsReadableFromSnapshot(t *testing.T) {
 	data := result.(map[string]any)
 	if data["path"] != cloudAgentSkillEntryPath || !strings.HasPrefix(data["content"].(string), "# 剧本撰写") || data["skillName"] != "剧本撰写" {
 		t.Fatalf("skill entry did not come from the frozen version: %+v", data)
+	}
+	if guidance, _ := data["guidance"].(string); !strings.Contains(guidance, "校验脚本") {
+		t.Fatalf("entry must distinguish reading the method from running its scripts: %q", guidance)
 	}
 }
 

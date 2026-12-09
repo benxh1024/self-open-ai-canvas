@@ -15,11 +15,12 @@ import (
 
 // Models 是应用持久化表的唯一清单，服务启动和跨数据库迁移必须共用它。
 func Models() []any {
-	return []any{
+	return append(teamModels(), []any{
 		&model.ChannelWebsite{},
 		&model.ChannelCatalogSnapshot{},
 		&model.ChannelProtocolSelection{},
 		&model.CloudAgentExecution{},
+		&model.CloudAgentHistoryArchive{},
 		&model.UploadReservation{},
 		&model.CloudAgentPiSession{},
 		&model.AgentStorageUsage{},
@@ -104,6 +105,8 @@ func Models() []any {
 		&model.Tool{},
 		&model.ToolFavorite{},
 		&model.Resource{},
+		&model.ResourceObject{},
+		&model.ResourceObjectPin{},
 		&model.ResourceDeletionJob{},
 		&model.ResourceOffloadJob{},
 		&model.AnnouncementImageDraft{},
@@ -147,7 +150,12 @@ func Models() []any {
 		&model.PoseLibrarySource{},
 		&model.PoseLibraryItem{},
 		&model.InspirationFeedEntry{},
+		&model.DiscoverCanvas{},
+		&model.DiscoverCanvasLike{},
+		&model.DiscoverCanvasClone{},
 		&model.CanvasShare{},
+		&model.CanvasTransferExport{},
+		&model.CanvasTransferImport{},
 		&model.PromptTemplate{},
 		&model.UserPromptCustomization{},
 		&model.Announcement{},
@@ -164,6 +172,7 @@ func Models() []any {
 		&model.Result{},
 		&model.UserFeedback{},
 		&model.DramaProduction{},
+		&model.DramaSettingsPreset{},
 		&model.DramaCast{},
 		&model.DramaEpisode{},
 		&model.DramaShot{},
@@ -171,7 +180,7 @@ func Models() []any {
 		&model.DramaSegment{},
 		&model.DramaJob{},
 		&model.EcommerceRound{},
-	}
+	}...)
 }
 
 func migrateSchemaV1(db *gorm.DB) error {

@@ -8,6 +8,7 @@ import { modelProtocolCapability, normalizeModelProtocol, type ModelProtocol, ty
 import { normalizeVideoDuration, normalizeVideoResolution } from "@/lib/video-generation-options";
 import { type ModelCapabilityConfig } from "@/lib/model-capabilities";
 import { useUserStore } from "@/stores/use-user-store";
+import { workspaceTeamId } from "@/lib/workspace-routes";
 import type { CapabilitySpec, PublicChannelModelAvailability, PublicLogicalModelPriceTier } from "@/services/api/logical-models";
 import { type WorkflowFieldMapping, normalizeRunningHubCapability, normalizeRunningHubWorkflowKind, normalizeSavedWorkflowFields, mergeWorkflowFieldMappings, normalizeWorkflowFieldMappings } from "./config-workflow-fields";
 import {
@@ -128,6 +129,7 @@ export type ModelChannel = {
         channelModelId?: string;
         channelId?: string;
         modelKey?: string;
+        sortOrder?: number;
     }>;
 };
 
@@ -164,6 +166,7 @@ export type AiConfig = {
     audioEmotionCalm: string;
     videoSeconds: string;
     vquality: string;
+    videoDraftMode?: boolean;
     videoGenerateAudio: string;
     videoWatermark: string;
     videoArkPrivateAssetUpload: string;
@@ -173,6 +176,7 @@ export type AiConfig = {
     videoModels: string[];
     textModels: string[];
     audioModels: string[];
+    displayGroupOrder: string[];
     quality: string;
     imageResolution: string;
     imageParameters?: string;
@@ -220,6 +224,7 @@ export const defaultConfig: AiConfig = {
     audioEmotionCalm: "0",
     videoSeconds: "6",
     vquality: "720",
+    videoDraftMode: false,
     videoGenerateAudio: "true",
     videoWatermark: "false",
     videoArkPrivateAssetUpload: "true",
@@ -229,6 +234,7 @@ export const defaultConfig: AiConfig = {
     videoModels: [],
     textModels: [],
     audioModels: [],
+    displayGroupOrder: [],
     quality: "auto",
     imageResolution: "auto",
     size: "1:1",
@@ -505,7 +511,16 @@ function normalizeSelectedModel(value: string, channels: ModelChannel[], options
 export function useEffectiveConfig() {
     const config = useConfigStore((state) => state.config);
     const customChannelsEnabled = useUserStore((state) => state.features.customChannelsEnabled);
-    return useMemo(() => effectiveConfigForCustomChannels(config, customChannelsEnabled), [config, customChannelsEnabled]);
+    return useMemo(() => {
+        if (!workspaceTeamId) return effectiveConfigForCustomChannels(config, customChannelsEnabled);
+        const channels = config.channels
+            .filter((channel) => channel.scope === "system")
+            .map((channel) => ({
+                ...channel,
+                models: channel.models.filter((name) => channel.modelCosts?.some((cost) => cost.model === name && cost.available !== false && cost.capability === "text" && (cost.billingMode === "fixed_request" || cost.billingMode === "token"))),
+            }));
+        return normalizeConfigSnapshot({ config: { ...config, taskWorkflowProvider: "model", channels } }).config;
+    }, [config, customChannelsEnabled]);
 }
 
 export function effectiveConfigForCustomChannels(config: AiConfig, customChannelsEnabled: boolean): AiConfig {
@@ -619,9 +634,11 @@ export function defaultBaseUrlForChannelInterface(interfaceType?: ChannelInterfa
     if (interfaceType === "gemini-veo" || interfaceType === "gemini-image") return GEMINI_BASE_URL;
     if (interfaceType === "novita-video") return "https://api.novita.ai/v3";
     if (interfaceType === "volcengine-ark-agent-plan-image" || interfaceType === "volcengine-ark-agent-plan-video") return "https://ark.cn-beijing.volces.com/api/plan/v3";
-    if (interfaceType === "volcengine-ark-image" || interfaceType === "volcengine-ark-video") return "https://ark.cn-beijing.volces.com/api/v3";
+    if (interfaceType === "volcengine-ark-image" || interfaceType === "volcengine-ark-video" || interfaceType === "volcengine-ark-seedance-25") return "https://ark.cn-beijing.volces.com/api/v3";
     if (interfaceType === "volcengine-jimeng-image" || interfaceType === "volcengine-jimeng-video") return "https://visual.volcengineapi.com";
     if (interfaceType === "minimax-video") return "https://api.minimaxi.com";
+    if (interfaceType === "minimax-speech") return "https://api.minimax.cn";
+    if (interfaceType === "evolink-seed-audio" || interfaceType === "evolink-qwen-audio-tts") return "https://api.evolink.ai";
     if (interfaceType === "grok-image" || interfaceType === "newapi" || interfaceType === "newapi-channel-1" || interfaceType === "newapi-channel-2" || interfaceType === "xai-video") return "";
     return OPENAI_BASE_URL;
 }

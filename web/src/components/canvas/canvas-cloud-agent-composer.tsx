@@ -38,6 +38,7 @@ import { CanvasAnchoredDropdown as Dropdown } from "./canvas-anchored-dropdown";
 import { buildSkillMentionReferences } from "@/services/skill-runtime";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { CanvasResourceMentionTextarea } from "./canvas-resource-mention-textarea";
+import { CanvasImagePreview } from "./canvas-image-preview";
 import { agentAttachmentReferences, type CloudAgentChatAttachment } from "./canvas-cloud-agent-attachments";
 
 export const MIN_AGENT_PROMPT_HEIGHT = 60;
@@ -382,7 +383,7 @@ export function AgentChatComposer({
     const handlePromptChange = (value: string) => {
         onPromptChange(value);
         const match = /(^|\s)[/、]([^\s/、]*)$/.exec(value);
-        if (match && availableSlashSkills.length) {
+        if (match) {
             const next = { start: match.index + match[1].length, query: match[2] };
             setSlash((current) => (current && current.start === next.start && current.query === next.query ? current : next));
             setSlashIndex(0);
@@ -622,7 +623,7 @@ export function AgentChatComposer({
                                     onEscape();
                                 }}
                                 onContentSizeChange={handlePromptContentSizeChange}
-                                className="w-full resize-none border-0 bg-transparent px-1 py-1 text-sm leading-5 outline-none placeholder:opacity-45"
+                                className="w-full resize-none border-0 bg-transparent px-1 py-1 text-sm leading-5 outline-none"
                                 containerClassName="min-h-[60px] h-full"
                                 style={{ color: theme.node.text }}
                                 placeholder={placeholder}
@@ -653,6 +654,11 @@ export function AgentChatComposer({
                             </div>
                         ) : null}
                     </div>
+                    {showCount ? (
+                        <div className={`agent-composer-count${overLimit ? " is-over" : ""}`} title={overLimit ? (blockedReason ?? undefined) : `单条消息最多 ${charLimit!.toLocaleString()} 字`}>
+                            {textLength.toLocaleString()} / {charLimit!.toLocaleString()}
+                        </div>
+                    ) : null}
                     <div className="agent-composer-toolbar mt-2">
                         <div className="agent-composer-controls flex min-w-0 items-center gap-1">
                             {onAddFiles ? (
@@ -679,36 +685,30 @@ export function AgentChatComposer({
                             {left}
                         </div>
                         <div className="agent-composer-submit flex items-center gap-2">
-                            {showCount ? (
-                                <span className={`agent-composer-count${overLimit ? " is-over" : ""}`} title={overLimit ? (blockedReason ?? undefined) : `单条消息最多 ${charLimit!.toLocaleString()} 字`}>
-                                    {textLength.toLocaleString()} / {charLimit!.toLocaleString()}
-                                </span>
-                            ) : null}
                             {submitAccessory}
-                            <span className="agent-composer-stop-slot">
-                                <AnimatePresence initial={false}>
-                                    {canStop ? (
-                                        <motion.button
-                                            key="stop"
-                                            type="button"
-                                            disabled={stopping}
-                                            aria-label="停止本轮"
-                                            title={stopping ? "正在停止本轮" : "停止本轮（输入框里连按两次 Esc 也可以）：Agent 不再继续操作；已提交的生成任务会继续完成"}
-                                            onClick={() => void onStop?.()}
-                                            data-icon-only
-                                            className="agent-composer-stop grid size-7 shrink-0 place-items-center rounded-full p-0 disabled:cursor-not-allowed"
-                                            initial={{ opacity: 0 }}
-                                            animate={{ opacity: 1 }}
-                                            exit={{ opacity: 0 }}
-                                            transition={{ duration: reducedMotion ? 0 : 0.15 }}
-                                        >
-                                            {stopping ? <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" /> : <Square className="size-3" fill="currentColor" aria-hidden="true" />}
-                                        </motion.button>
-                                    ) : null}
-                                </AnimatePresence>
-                            </span>
+                            <AnimatePresence initial={false}>
+                                {canStop ? (
+                                    <motion.button
+                                        key="stop"
+                                        type="button"
+                                        disabled={stopping}
+                                        aria-label="停止本轮"
+                                        title={stopping ? "正在停止本轮" : "停止本轮（输入框里连按两次 Esc 也可以）：Agent 不再继续操作；已提交的生成任务会继续完成"}
+                                        onClick={() => void onStop?.()}
+                                        data-icon-only
+                                        className="agent-composer-stop grid size-7 shrink-0 place-items-center rounded-full p-0 disabled:cursor-not-allowed"
+                                        initial={{ opacity: 0 }}
+                                        animate={{ opacity: 1 }}
+                                        exit={{ opacity: 0 }}
+                                        transition={{ duration: reducedMotion ? 0 : 0.15 }}
+                                    >
+                                        {stopping ? <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" /> : <Square className="size-3" fill="currentColor" aria-hidden="true" />}
+                                    </motion.button>
+                                ) : null}
+                            </AnimatePresence>
                             <button
                                 type="button"
+                                data-submit-mode={submitMode}
                                 disabled={!canPrimary}
                                 aria-label={submitMode === "save" ? "保存修改" : submitLabel}
                                 aria-busy={submitState === "sending"}
@@ -729,9 +729,9 @@ export function AgentChatComposer({
                                         ) : submitMode === "queue" ? (
                                             <ListPlus className="size-3.5" />
                                         ) : (
-                                            <ArrowUp className="size-3.5" />
+                                            <ArrowUp className="size-4" />
                                         )}
-                                        <span>{submitMode === "save" ? "保存" : submitMode === "queue" ? "排队" : "发送"}</span>
+                                        {submitMode !== "send" ? <span>{submitLabel}</span> : null}
                                     </motion.span>
                                 </AnimatePresence>
                             </button>
@@ -746,12 +746,5 @@ export function AgentChatComposer({
 }
 
 export function AgentImagePreview({ attachment, onClose }: { attachment: CloudAgentChatAttachment; onClose: () => void }) {
-    return (
-        <div className="fixed inset-0 z-[var(--z-dialog-popover)] grid place-items-center bg-black/80 p-6" role="dialog" aria-label={attachment.name} onClick={onClose}>
-            <img src={attachment.url} alt={attachment.name} className="max-h-[90vh] max-w-[92vw] rounded-xl object-contain shadow-2xl" onClick={(event) => event.stopPropagation()} />
-            <button type="button" className="absolute right-5 top-5 rounded-full bg-black/60 p-2 text-white" onClick={onClose} aria-label="关闭图片预览">
-                <X className="size-5" />
-            </button>
-        </div>
-    );
+    return <CanvasImagePreview src={attachment.url} alt={attachment.name} onClose={onClose} />;
 }

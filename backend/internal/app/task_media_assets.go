@@ -54,18 +54,8 @@ func (s *Service) AudioOutputDurationMs(task model.Task) (int64, error) {
 	if capabilityFromTaskType(task.Type) != "audio" {
 		return 0, nil
 	}
-	resourceID, _ := taskOutputResource(task.ResultJSON, task.Type)
-	if resourceID == "" {
-		return 0, errors.New("音频结果缺少已保存的资源")
-	}
-	resource, err := s.repo.ResourceForUser(task.UserID, resourceID)
-	if err != nil {
-		return 0, err
-	}
-	if resource.DurationMs <= 0 {
-		return 0, errors.New("音频结果缺少有效时长")
-	}
-	return resource.DurationMs, nil
+	_, ms, err := s.measuredAudioOutput(task)
+	return ms, err
 }
 
 func generationMediaAssetID(taskID string, index int) string {
@@ -85,7 +75,7 @@ func generationMediaAssetTitle(task model.Task, kind string, index, count int) s
 		}
 	}
 	if title == "" {
-		title = map[string]string{"image": "生成图片", "video": "生成视频", "audio": "生成音频"}[kind] + " · " + task.ID[:min(len(task.ID), 8)]
+		title = map[string]string{"text": "生成文本", "image": "生成图片", "video": "生成视频", "audio": "生成音频"}[kind] + " · " + task.ID[:min(len(task.ID), 8)]
 	}
 	if count > 1 {
 		title += fmt.Sprintf(" · %d", index+1)

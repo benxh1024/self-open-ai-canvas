@@ -81,8 +81,8 @@ export type PricingTemplateId = "fixed" | "specification" | "seconds" | "tokens"
 export const pricingTemplates = [
     { id: "fixed", name: "统一按次", billingMode: "fixed_request", unit: "每次" },
     { id: "specification", name: "按规格按次", billingMode: "fixed_request", unit: "每次" },
-    { id: "seconds", name: "视频按秒", billingMode: "per_second", unit: "每秒" },
-    { id: "tokens", name: "文本 / 视频 Token", billingMode: "token", unit: "每百万 Token" },
+    { id: "seconds", name: "视频 / 音频按秒", billingMode: "per_second", unit: "每秒" },
+    { id: "tokens", name: "按 Token", billingMode: "token", unit: "每百万 Token" },
 ] as const;
 export const MAX_TEMPLATE_PRICE_TIERS = 48;
 export type PricingDimension = { id: string; label: string; values: string[]; field: string; imageParameter?: boolean };
@@ -133,7 +133,7 @@ export function pricingDimensions(values: PricingContext): PricingDimension[] {
 
 export function pricingTemplateReason(id: string, values: PricingContext) {
     if (!pricingTemplates.some((item) => item.id === id)) return "请选择定价模板";
-    if (id === "seconds" && values.capability !== "video") return "视频按秒模板只适用于视频能力";
+    if (id === "seconds" && values.capability !== "video" && values.capability !== "audio") return "按秒模板只适用于视频或音频能力";
     if (id === "tokens" && !modelProtocolSupportsTokenBilling(values.capability, values.protocol)) return "当前能力不支持 Token 计费";
     if (id === "specification" && !pricingDimensions(values).length) return "当前能力没有已开启的可枚举计价维度";
     return "";
@@ -175,11 +175,15 @@ export function buildPricingTemplate(id: string, selectedDimensions: string[], v
 }
 
 export function priceSelectorIssues(values: PricingContext & { priceTiers: PriceTierFormValues[] }): string[] {
-    const issues: string[] = [];
+    return priceSelectorProblems(values).map((issue) => issue.message);
+}
+
+export function priceSelectorProblems(values: PricingContext & { priceTiers: PriceTierFormValues[] }) {
+    const issues: { row: number; message: string }[] = [];
     const dimensions = pricingDimensions(values);
     const specific = (value: unknown) => value !== undefined && value !== "" && value !== "*";
     const selectors = values.priceTiers.map((tier, index) => {
-        const fail = (message: string) => issues.push(`价格档 ${index + 1}：${message}`);
+        const fail = (message: string) => issues.push({ row: index, message: `价格档 ${index + 1}：${message}` });
         if (tier.matchMode === "advanced") {
             if (specific(tier.operation)) {
                 const operations = values.capability === "text" ? ["text_generation"] : dimensions.find((item) => item.id === "operation")?.values;
@@ -221,7 +225,7 @@ export function priceSelectorIssues(values: PricingContext & { priceTiers: Price
         for (let previous = 0; previous < index; previous++) {
             const other = selectors[previous];
             if (Object.keys(other).length !== entries.length) continue;
-            if (entries.every(([key, value]) => other[key] === undefined || other[key] === value)) issues.push(`价格档 ${previous + 1} 与 ${index + 1} 条件重复或同优先级重叠，请调整`);
+            if (entries.every(([key, value]) => other[key] === undefined || other[key] === value)) issues.push({ row: index, message: `价格档 ${previous + 1} 与 ${index + 1} 条件重复或同优先级重叠，请调整` });
         }
     });
     return issues;

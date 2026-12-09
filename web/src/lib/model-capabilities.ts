@@ -1,11 +1,12 @@
 import type { TextThinkingConfig } from "./text-thinking";
-import type { ModelProtocol, ModelProtocolWorkflow } from "@/lib/model-protocols";
+import type { ModelProtocol, ModelProtocolDefinition, ModelProtocolWorkflow, VideoModelModes } from "@/lib/model-protocols";
 import { projectImageParameters, normalizeImageParameters, imageParameterRequest } from "./image-parameters";
 import type { ImageResolutionOption, ImageResolutionTier } from "@/lib/image-resolution-tiers";
 import { IMAGE_RATIOS, IMAGE_RESOLUTIONS, imagePresetForRatio } from "@/lib/image-size-presets";
 import { kemeiSeedreamPresets } from "./kemei-image-presets";
 import { seedream55ImagePresets } from "./seedream-image-presets";
 import { type WorkflowVideoFieldLike, workflowImageCapabilityConfig, workflowVideoCapabilityConfig } from "./model-capabilities-workflow";
+import videoModelPresets from "../../../backend/internal/app/video_model_presets.json";
 import { resolveWorkflowVideoScreenSpec } from "./video-screen-specs";
 
 export {
@@ -104,6 +105,8 @@ export type ImageCapabilityConfig = {
 };
 
 export type VideoCapabilityConfig = {
+    modeLimits?: VideoModelModes[string];
+    draft?: { resolution: string; finalResolutions: string[]; referenceOnly?: boolean };
     references: {
         promptMaxChars: number;
         minImages: number;
@@ -111,10 +114,10 @@ export type VideoCapabilityConfig = {
         maxImageBytes: number;
         maxVideos: number;
         maxVideoBytes: number;
-        maxVideoDurationSeconds: number;
+        maxTotalVideoDurationSeconds?: number;
         maxAudios: number;
         maxAudioBytes: number;
-        maxAudioDurationSeconds: number;
+        maxTotalAudioDurationSeconds?: number;
     };
     duration: {
         selection: "range" | "enum";
@@ -454,6 +457,41 @@ export function defaultImageCapabilityConfig(protocol?: ModelProtocol, model = "
     return image;
 }
 
+export function officialVideoCapabilityPreset(protocol?: ModelProtocol, model = "", release?: ModelProtocolDefinition): VideoCapabilityConfig | undefined {
+    const lookupProtocol = protocol === "volcengine-ark-agent-plan-video" ? "volcengine-ark-video" : protocol;
+    const preset = videoModelPresets.find((entry) => entry.provider === lookupProtocol && entry.models.includes(model.trim())) ?? videoModelPresets.find((entry) => entry.provider === lookupProtocol && entry.models.includes("*"));
+    if (!preset) return undefined;
+    const video = structuredClone(preset.video) as VideoCapabilityConfig;
+    const modes = release?.videoModes?.[model.trim()];
+    if (release?.videoModes && !modes) return undefined;
+    if (modes) {
+        video.modeLimits = modes;
+        video.operations = Object.keys(modes);
+        video.ratios = [...new Set(Object.values(modes).flatMap((mode) => mode.ratios))];
+        if (!video.operations.includes(video.defaultOperation)) video.defaultOperation = video.operations[0];
+        if (!video.ratios.includes(video.defaultRatio)) video.defaultRatio = video.ratios[0] || "";
+    }
+    const output = release?.videoOutputs?.[model.trim()];
+    if (output) {
+        video.resolutions = [...output.resolutions];
+        if (!video.resolutions.includes(video.defaultResolution)) video.defaultResolution = video.resolutions[0];
+        video.duration = { selection: "range", min: output.minSeconds, max: output.maxSeconds, step: 1, default: Math.min(output.maxSeconds, Math.max(output.minSeconds, video.duration.default)) };
+    }
+    return video;
+}
+
+export function videoProfileForOperation(profile: VideoCapabilityConfig, operation = profile.defaultOperation): VideoCapabilityConfig {
+    const limits = profile.modeLimits?.[operation];
+    if (!limits) return profile;
+    const ratios = profile.ratios.filter((ratio) => limits.ratios.includes(ratio));
+    return {
+        ...profile,
+        references: { ...profile.references, maxImages: Math.min(profile.references.maxImages, limits.maxImages) },
+        ratios,
+        defaultRatio: ratios.includes(profile.defaultRatio) ? profile.defaultRatio : (ratios[0] ?? ""),
+    };
+}
+
 export function defaultModelCapabilityConfig(protocol?: ModelProtocol, model = ""): ModelCapabilityConfig {
     const text: TextCapabilityConfig = {
         streaming: true,
@@ -462,6 +500,8 @@ export function defaultModelCapabilityConfig(protocol?: ModelProtocol, model = "
         // 文本模型的视觉能力必须由管理员明确开启，不能根据模型名猜测。
         references: { promptMaxChars: 32000, maxImages: 0, maxImageBytes: 0, maxVideos: 0, maxVideoBytes: 0 },
     };
+    const preset = officialVideoCapabilityPreset(protocol, model) ?? (protocol === "volcengine-ark-seedance-25" ? officialVideoCapabilityPreset(protocol) : undefined);
+    if (preset) return { version: 1, text, image: defaultImageCapabilityConfig(protocol, model), video: preset };
     const video: VideoCapabilityConfig = {
         references: {
             promptMaxChars: DEFAULT_VIDEO_PROMPT_MAX_CHARS,
@@ -470,10 +510,8 @@ export function defaultModelCapabilityConfig(protocol?: ModelProtocol, model = "
             maxImageBytes: 30 * 1024 * 1024,
             maxVideos: 0,
             maxVideoBytes: 0,
-            maxVideoDurationSeconds: 0,
             maxAudios: 0,
             maxAudioBytes: 0,
-            maxAudioDurationSeconds: 0,
         },
         duration: { selection: "range", min: 1, max: 15, step: 1, default: 6 },
         ratios: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
@@ -501,15 +539,17 @@ export function defaultModelCapabilityConfig(protocol?: ModelProtocol, model = "
         video.references.maxAudios = 3;
         video.references.maxVideoBytes = 200 * 1024 * 1024;
         video.references.maxAudioBytes = 15 * 1024 * 1024;
-        video.references.maxVideoDurationSeconds = 15;
-        video.references.maxAudioDurationSeconds = 15;
         video.generateAudio = { supported: true, default: true };
     }
     if (protocol === "volcengine-ark-video" || protocol === "volcengine-ark-agent-plan-video" || protocol === "newapi-channel-1") video.resolutions = ["480p", "720p", "1080p"];
     if (protocol === "volcengine-ark-video" || protocol === "volcengine-ark-agent-plan-video") {
+        video.references.maxTotalVideoDurationSeconds = video.references.maxTotalAudioDurationSeconds = 15;
+        video.duration = { selection: "range", min: 1, max: 15, step: 1, default: 5 };
+        video.ratios = ["adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"];
         video.watermark = { supported: true, default: false };
-        video.operations.push("reference_to_video", "audio_to_video");
+        video.operations.push("reference_to_video");
     }
+    if (protocol === "newapi") video.references.maxImages = 1;
     if (protocol === "novita-video") {
         video.references.maxImages = 1;
         video.references.maxImageBytes = 10 * 1024 * 1024;
@@ -523,10 +563,8 @@ export function defaultModelCapabilityConfig(protocol?: ModelProtocol, model = "
         video.references.maxImageBytes = 30 * 1024 * 1024;
         video.references.maxVideos = 3;
         video.references.maxVideoBytes = 50 * 1024 * 1024;
-        video.references.maxVideoDurationSeconds = 15;
         video.references.maxAudios = 3;
         video.references.maxAudioBytes = 15 * 1024 * 1024;
-        video.references.maxAudioDurationSeconds = 15;
         video.duration = { selection: "enum", values: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30], default: 5 };
         video.ratios = ["adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"];
         video.resolutions = ["768P", "2K"];
@@ -548,7 +586,7 @@ export function defaultModelCapabilityConfig(protocol?: ModelProtocol, model = "
     }
     if (protocol === VOLCENGINE_MEDIAKIT_ENHANCE_VIDEO_PROTOCOL) {
         // 与后端默认值一致：只接收一个源视频，帧率默认保持原片。
-        video.references = { ...video.references, minImages: 0, maxImages: 0, maxImageBytes: 0, maxVideos: 1, maxVideoDurationSeconds: DEFAULT_VIDEO_PROCESSING_MAX_SOURCE_SECONDS, maxAudios: 0 };
+        video.references = { ...video.references, minImages: 0, maxImages: 0, maxImageBytes: 0, maxVideos: 1, maxAudios: 0 };
         video.duration = { selection: "range", min: 1, max: DEFAULT_VIDEO_PROCESSING_MAX_SOURCE_SECONDS, step: 1, default: 5 };
         video.ratios = [];
         video.defaultRatio = "";
@@ -561,7 +599,7 @@ export function defaultModelCapabilityConfig(protocol?: ModelProtocol, model = "
         video.processing = { fpsPolicy: "keep_source", maxSourceSeconds: DEFAULT_VIDEO_PROCESSING_MAX_SOURCE_SECONDS };
     }
     if (protocol === VOLCENGINE_MEDIAKIT_VIDEO_DEPTH_PROTOCOL) {
-        video.references = { ...video.references, minImages: 0, maxImages: 0, maxImageBytes: 0, maxVideos: 1, maxVideoDurationSeconds: MEDIAKIT_DEPTH_MAX_SOURCE_SECONDS, maxAudios: 0 };
+        video.references = { ...video.references, minImages: 0, maxImages: 0, maxImageBytes: 0, maxVideos: 1, maxAudios: 0 };
         video.duration = { selection: "range", min: 1, max: MEDIAKIT_DEPTH_MAX_SOURCE_SECONDS, step: 1, default: 5 };
         video.ratios = [];
         video.defaultRatio = "";
@@ -592,13 +630,16 @@ export function pluginWorkflowCapabilityConfig(protocol: ModelProtocol, workflow
     return { ...fallback, video: workflowVideoCapabilityConfig(fields, fallback.video!) };
 }
 
-export function modelCapabilityConfigFor(config: { channels: Array<{ id: string; models: string[]; modelCosts?: Array<{ model: string; capabilityConfig?: ModelCapabilityConfig; protocol?: ModelProtocol }> }> }, model: string) {
+export function modelCapabilityConfigFor(
+    config: { channels: Array<{ id: string; models: string[]; interfaceType?: ModelProtocol; modelCosts?: Array<{ model: string; capabilityConfig?: ModelCapabilityConfig; protocol?: ModelProtocol }> }> },
+    model: string,
+) {
     const separator = model.indexOf("::");
     const channelId = separator >= 0 ? model.slice(0, separator) : "";
     const modelName = separator >= 0 ? model.slice(separator + 2) : model;
     const channel = config.channels.find((item) => item.id === channelId) || config.channels.find((item) => item.models.includes(modelName));
     const cost = channel?.modelCosts?.find((item) => item.model === modelName);
-    const fallback = defaultModelCapabilityConfig(cost?.protocol, modelName);
+    const fallback = defaultModelCapabilityConfig(cost?.protocol ?? channel?.interfaceType, modelName);
     if (!cost?.capabilityConfig) return fallback;
     const capabilityConfig = normalizeModelCapabilityConfig(cost.capabilityConfig);
     const text = capabilityConfig.text ? { ...fallback.text!, ...capabilityConfig.text, references: { ...fallback.text!.references, ...capabilityConfig.text.references } } : fallback.text;
@@ -634,6 +675,10 @@ export function modelCapabilityConfigFor(config: { channels: Array<{ id: string;
         : fallback.image;
     const image = configuredImageProfile ? normalizeLegacyImageResolutionConfig(cost?.protocol, configuredImageProfile) : fallback.image;
     return { ...fallback, ...capabilityConfig, text, image, video };
+}
+
+export function videoDraftCapabilityFor(config: Parameters<typeof modelCapabilityConfigFor>[0], model: string) {
+    return modelCapabilityConfigFor(config, model).video?.draft;
 }
 
 // 工作流字段是供应商参数的唯一事实来源；不能用普通视频模型的固定清晰度列表覆盖它。
@@ -754,12 +799,22 @@ function normalizeRangeDuration(profile: VideoCapabilityConfig, value: number) {
     return min + Math.min(maxStep, Math.max(0, Math.round((clamped - min) / step))) * step;
 }
 
-export function videoDurationOptions(profile: VideoCapabilityConfig) {
+export function videoDurationOptions(profile: Pick<VideoCapabilityConfig, "duration">) {
     if (profile.duration.selection === "enum") return profile.duration.values || [];
     const min = profile.duration.min || 1;
     const max = profile.duration.max || min;
     const step = profile.duration.step || 1;
     return Array.from({ length: Math.floor((max - min) / step) + 1 }, (_, index) => min + index * step);
+}
+
+export function referenceMediaLimitError(kind: "video" | "audio", references: VideoCapabilityConfig["references"], durationsMs: readonly (number | undefined)[]) {
+    const label = kind === "video" ? "参考视频" : "参考音频";
+    const maxClips = kind === "video" ? references.maxVideos : references.maxAudios;
+    const maxTotalSeconds = (kind === "video" ? references.maxTotalVideoDurationSeconds : references.maxTotalAudioDurationSeconds) ?? 0;
+    if (durationsMs.length > maxClips) return `${label}最多支持 ${maxClips} 段`;
+    if (maxTotalSeconds <= 0) return "";
+    const totalMs = durationsMs.reduce<number>((total, duration) => total + Math.max(0, duration || 0), 0);
+    return totalMs > maxTotalSeconds * 1000 ? `${label}总时长不能超过 ${maxTotalSeconds} 秒` : "";
 }
 
 export function videoDurationAllowed(profile: VideoCapabilityConfig, value: number) {

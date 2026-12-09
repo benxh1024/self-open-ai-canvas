@@ -24,6 +24,7 @@ import { getAntThemeConfig } from "@/lib/app-theme";
 import { applySkinTheme } from "@/lib/skin-themes";
 import { appQueryClient } from "@/lib/query-client";
 import { isIsolatedPrevisRepro } from "@/lib/dev-repro";
+import { preloadableLazy } from "@/lib/preloadable-lazy";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { applyAppearanceMetadata, useAppearanceStore } from "@/stores/use-appearance-store";
 import { useUserStore } from "@/stores/use-user-store";
@@ -32,13 +33,25 @@ import { i18n } from "@/i18n";
 import type { AppLocale } from "@/i18n/locales";
 import { useLocaleStore } from "@/stores/use-locale-store";
 import { useEffectiveSkin } from "@/stores/use-appearance-preferences-store";
+import { useCanvasTransferStore } from "@/stores/canvas/use-canvas-transfer-store";
+
+const CanvasTransferDialogs = lazy(() => import("@/components/canvas/canvas-transfer-dialogs"));
+
+function CanvasTransferOverlay() {
+    const open = useCanvasTransferStore((state) => !!state.exportChoice || !!state.importRequest);
+    return open ? (
+        <Suspense fallback={null}>
+            <CanvasTransferDialogs />
+        </Suspense>
+    ) : null;
+}
 import { applyThemePackCanvas } from "@/themes/apply";
 
 // antd 组件内置文案与 dayjs 日期格式随界面语言切换。
 const ANTD_LOCALES: Record<AppLocale, AntdLocale> = { "zh-CN": zhCN, "en-US": enUS, "fr-FR": frFR, "de-DE": deDE, "ja-JP": jaJP, "ko-KR": koKR };
 const DAYJS_LOCALES: Record<AppLocale, string> = { "zh-CN": "zh-cn", "en-US": "en", "fr-FR": "fr", "de-DE": "de", "ja-JP": "ja", "ko-KR": "ko" };
 
-const ClientRootInit = lazy(() => import("@/components/layout/client-root-init").then((module) => ({ default: module.ClientRootInit })));
+const ClientRootInit = preloadableLazy<{ children: ReactNode }>(() => import("@/components/layout/client-root-init").then((module) => ({ default: module.ClientRootInit })));
 
 function ClientRootBoundary({ children }: { children: ReactNode }) {
     const authenticated = useUserStore((state) => Boolean(state.user));
@@ -57,6 +70,19 @@ export function AppProviders({ children }: { children: ReactNode }) {
     const appearance = useAppearanceStore((state) => state.appearance);
     const skin = useEffectiveSkin();
     const locale = useLocaleStore((state) => state.locale);
+
+    useEffect(() => {
+        const root = document.documentElement;
+        const pointer = () => root.toggleAttribute("data-pointer-focus", true);
+        const keyboard = () => root.removeAttribute("data-pointer-focus");
+        document.addEventListener("pointerdown", pointer, { capture: true, passive: true });
+        document.addEventListener("keydown", keyboard, true);
+        return () => {
+            document.removeEventListener("pointerdown", pointer, true);
+            document.removeEventListener("keydown", keyboard, true);
+            root.removeAttribute("data-pointer-focus");
+        };
+    }, []);
 
     useLayoutEffect(() => {
         document.documentElement.lang = locale;
@@ -100,7 +126,10 @@ export function AppProviders({ children }: { children: ReactNode }) {
                             children
                         ) : (
                             <AuthSessionHydrator>
-                                <ClientRootBoundary>{children}</ClientRootBoundary>
+                                <ClientRootBoundary>
+                                    {children}
+                                    <CanvasTransferOverlay />
+                                </ClientRootBoundary>
                             </AuthSessionHydrator>
                         )}
                     </QueryClientProvider>

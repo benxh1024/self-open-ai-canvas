@@ -85,7 +85,7 @@
 }
 
 /* 交互期暂停涟漪，不和画布平移/缩放争抢合成。 */
-[data-canvas-viewport-interacting="true"] .canvas-entry-ripple > span {
+[data-canvas-viewport-interacting="true"] .canvas-entry-ripple-ring {
     animation-play-state: paused;
 }
 
@@ -396,6 +396,20 @@
     }
     .canvas-entry-paths {
         margin-top: var(--space-4);
+    }
+}
+
+@media (max-width: 767px) {
+    .canvas-entry-stage {
+        top: var(--space-16);
+        bottom: calc(var(--space-16) * 2 + var(--space-8));
+        padding: var(--space-2);
+    }
+    .canvas-main-with-workspace:has(.canvas-workspace-corner) .canvas-entry-stage {
+        left: var(--canvas-workspace-inset);
+    }
+    .canvas-entry-shell > * {
+        flex-shrink: 0;
     }
 }
 

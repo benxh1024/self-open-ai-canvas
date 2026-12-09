@@ -252,13 +252,13 @@ func (s *Service) runPlaybackTranscode(userID string, resourceID string, src str
 }
 
 type resourcePersister interface {
-	SaveResource(resource *model.Resource) error
+	SaveResourcePlayback(resource *model.Resource) error
 }
 
 func persistPlaybackResource(saver resourcePersister, resource *model.Resource, context string) error {
 	var err error
 	for attempt := 1; attempt <= playbackPersistAttempts; attempt++ {
-		err = saver.SaveResource(resource)
+		err = saver.SaveResourcePlayback(resource)
 		if err == nil {
 			return nil
 		}
@@ -278,6 +278,7 @@ func runH264Transcode(src string, dst string) error {
 		"-pix_fmt", "yuv420p", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
 		"-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart",
 		dst)
+	hideCommandWindow(cmd)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {

@@ -83,6 +83,7 @@ export const jaJP: DeepStringRecord<typeof zhCN> = {
             filterActive: "絞り込み適用中",
             reset: "リセット",
             searchAndFilter: "検索と絞り込み",
+            clearSearch: "検索語をクリア",
         },
         pagination: {
             item: "件",
@@ -127,7 +128,7 @@ export const jaJP: DeepStringRecord<typeof zhCN> = {
         oss: {
             loadFailed: "個人オブジェクトストレージ設定の読み込みに失敗しました",
             loginRequired: "ログインすると個人オブジェクトストレージを設定できます。",
-            s3NotAllowed: "プラットフォーム管理者が個人の S3 互換ストレージを許可していません",
+            s3NotAllowed: "プラットフォーム管理者が個人オブジェクトストレージを許可していません",
             enabledSuccess: "個人オブジェクトストレージを有効にしました。今後のアップロードはこのストレージを優先します",
             disabledSuccess: "個人オブジェクトストレージを無効にしました。今後のアップロードはプラットフォームのストレージを使用します",
             saveFailed: "個人オブジェクトストレージ設定の保存に失敗しました",
@@ -261,6 +262,7 @@ export const jaJP: DeepStringRecord<typeof zhCN> = {
             paymentSource: "チャージ経路：{{channel}}",
             adminAdjustment: "管理者による調整",
             signupBonus: "登録報酬",
+            teamTransfer: "チームとのクレジット振替",
             checkinBonus: "チェックイン報酬",
             actualCharge: "実際の消費額 {{amount}} クレジット",
             releasedDetail: "当初の確保額は {{reserved}}、未使用の {{released}} は解除されました。",

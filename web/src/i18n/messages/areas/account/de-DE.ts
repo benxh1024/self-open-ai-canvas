@@ -83,6 +83,7 @@ export const deDE: DeepStringRecord<typeof zhCN> = {
             filterActive: "Filter aktiv",
             reset: "Zurücksetzen",
             searchAndFilter: "Suchen und filtern",
+            clearSearch: "Suchbegriff löschen",
         },
         pagination: {
             item: "Einträge",
@@ -127,7 +128,7 @@ export const deDE: DeepStringRecord<typeof zhCN> = {
         oss: {
             loadFailed: "Einstellungen für persönlichen Objektspeicher konnten nicht geladen werden",
             loginRequired: "Melden Sie sich an, um persönlichen Objektspeicher einzurichten.",
-            s3NotAllowed: "Der Plattformadministrator hat persönlichen S3-kompatiblen Speicher nicht freigegeben",
+            s3NotAllowed: "Der Plattformadministrator hat persönlichen Objektspeicher nicht freigegeben",
             enabledSuccess: "Persönlicher Objektspeicher ist aktiviert. Neue Uploads verwenden ihn bevorzugt.",
             disabledSuccess: "Persönlicher Objektspeicher ist deaktiviert. Neue Uploads verwenden den Plattformspeicher.",
             saveFailed: "Einstellungen für persönlichen Objektspeicher konnten nicht gespeichert werden",
@@ -261,6 +262,7 @@ export const deDE: DeepStringRecord<typeof zhCN> = {
             paymentSource: "Aufladekanal: {{channel}}",
             adminAdjustment: "Admin-Anpassung",
             signupBonus: "Registrierungsbonus",
+            teamTransfer: "Team-Guthabentransfer",
             checkinBonus: "Anmeldebonus",
             actualCharge: "Tatsächliche Kosten: {{amount}} Credits",
             releasedDetail: "Ursprünglich {{reserved}} reserviert; die ungenutzten {{released}} wurden freigegeben.",

@@ -260,6 +260,7 @@ func RegisterAdminRoutes(r *gin.RouterGroup, svc *service.Service) {
 	registerAdminUserRoutes(r, svc)
 	registerAdminUserGroupRoutes(r, svc)
 	registerAdminChannelRoutes(r, svc)
+	registerModelGroupOrderRoutes(r, svc)
 	registerAdminSettingRoutes(r, svc)
 	registerAdminAPILogRoutes(r, svc)
 	registerAdminLoginLogRoutes(r, svc)
@@ -329,7 +330,7 @@ func shortSystemProxyPath(rawPath string) (string, string, bool) {
 // as a channel request when a business route returns 404.
 func isReservedAPIPathPrefix(value string) bool {
 	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "admin", "agent", "ai", "announcements", "banner-announcements", "assets", "auth", "canvas-projects", "channels", "diagnostics", "dramas", "features", "files", "model-catalog", "models", "oauth", "plugins", "projects", "public", "resources", "sessions", "settings", "skills", "style-profiles", "tasks", "timeline", "user-data", "voice-profiles", "wallet":
+	case "admin", "agent", "ai", "announcements", "banner-announcements", "assets", "auth", "canvas-projects", "channels", "diagnostics", "discover", "dramas", "features", "files", "model-catalog", "models", "oauth", "plugins", "projects", "public", "resources", "sessions", "settings", "skills", "style-profiles", "tasks", "team-invitations", "teams", "timeline", "user-data", "voice-profiles", "wallet":
 		return true
 	default:
 		return false
@@ -392,11 +393,16 @@ func proxySystemRequestPath(c *gin.Context, svc *service.Service, user *model.Us
 			capability = channelModel.Capability
 		}
 	}
-	var declaredPaths []string
-	if protocol != "" {
-		declaredPaths = svc.SystemProxyDeclaredPostPaths(protocol)
+	var digest string
+	if channelModel != nil {
+		digest = channelModel.ProtocolRelease
 	}
-	if err := authorizeSystemProxy(channel, protocol, declaredPaths, c.Request.Method, path, c.GetHeader("Content-Type"), body); err != nil {
+	contract, err := svc.ResolveSystemProxyContract(protocol, digest)
+	if err != nil {
+		fail(c, http.StatusForbidden, err)
+		return
+	}
+	if err := authorizeSystemProxy(channel, protocol, contract.DeclaredPostPaths(), c.Request.Method, path, c.GetHeader("Content-Type"), body); err != nil {
 		fail(c, http.StatusForbidden, err)
 		return
 	}
@@ -471,7 +477,7 @@ func proxySystemRequestPath(c *gin.Context, svc *service.Service, user *model.Us
 		service.ApplyOutboundHeaders(upstreamReq, channelHeaders)
 		service.ApplyDefaultOutboundHeaders(upstreamReq)
 		// 鉴权按插件声明写（bearer / header / anthropic / google-api-key / 签名等），未声明时沿用内置写法。
-		if err := svc.ApplySystemProxyAuth(upstreamReq, channel, protocol); err != nil {
+		if err := contract.ApplyAuth(upstreamReq, channel); err != nil {
 			return nil, err
 		}
 		return upstreamReq, nil
@@ -486,6 +492,11 @@ func proxySystemRequestPath(c *gin.Context, svc *service.Service, user *model.Us
 	status := model.ApiCallStatusSucceeded
 	statusCode := 0
 	errorText := ""
+	logAttempt := func(response []byte) error {
+		entry := apiCallLog(user, channel, billingOrderID, capability, protocol, c.Request.Method, path, target, body, c.GetHeader("Content-Type"), status, statusCode, time.Since(startedAt), errorText, concurrencyLimit)
+		entry.APICallProtocol = contract.LogProtocol()
+		return logSystemProxyCall(svc, entry, response)
+	}
 	responseLimit := policy.Request.SystemRelayResponseMB << 20
 	client := svc.OutboundHTTPClientForChannel(35*time.Minute, validatedTarget, channel.ProxyURL)
 	resp, err := client.Do(upstreamReq)
@@ -503,7 +514,7 @@ func proxySystemRequestPath(c *gin.Context, svc *service.Service, user *model.Us
 		status = model.ApiCallStatusFailed
 		errorText = err.Error()
 		markSystemProxyBillingUncertain(svc, billingOrderID, "系统渠道连接中断，费用状态待核对")
-		logSystemProxyCall(svc, apiCallLog(user, channel, billingOrderID, capability, protocol, c.Request.Method, path, target, body, c.GetHeader("Content-Type"), status, statusCode, time.Since(startedAt), errorText, concurrencyLimit), nil)
+		logAttempt(nil)
 		fail(c, http.StatusBadGateway, errors.New("系统渠道连接失败"))
 		return
 	}
@@ -528,7 +539,7 @@ func proxySystemRequestPath(c *gin.Context, svc *service.Service, user *model.Us
 			billingNote = "上游已响应但流式响应体超过限制，费用状态待核对"
 		}
 		markSystemProxyBillingUncertain(svc, billingOrderID, billingNote)
-		logSystemProxyCall(svc, apiCallLog(user, channel, billingOrderID, capability, protocol, c.Request.Method, path, target, body, c.GetHeader("Content-Type"), status, statusCode, time.Since(startedAt), errorText, concurrencyLimit), responseBody)
+		logAttempt(responseBody)
 		// SSE 响应头已经发送，流中断后只能关闭连接；非流式响应仍返回结构化错误。
 		if !streamed {
 			fail(c, http.StatusBadGateway, errors.New("系统渠道响应读取失败"))
@@ -540,7 +551,7 @@ func proxySystemRequestPath(c *gin.Context, svc *service.Service, user *model.Us
 		fail(c, http.StatusBadGateway, fmt.Errorf("系统渠道响应超过 %dMB 限制", policy.Request.SystemRelayResponseMB))
 		return
 	}
-	logErr := logSystemProxyCall(svc, apiCallLog(user, channel, billingOrderID, capability, protocol, c.Request.Method, path, target, body, c.GetHeader("Content-Type"), status, statusCode, time.Since(startedAt), errorText, concurrencyLimit), responseBody)
+	logErr := logAttempt(responseBody)
 	if status == model.ApiCallStatusSucceeded {
 		if logErr != nil {
 			markSystemProxyBillingUncertain(svc, billingOrderID, "上游成功但调用日志写入失败，费用状态待核对")

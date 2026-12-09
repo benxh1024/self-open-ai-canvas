@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -84,7 +85,7 @@ func resolveImageCapabilityParameters(image *ImageCapabilityConfig, definitions 
 		}
 		definitions = append(definitions, field)
 	}
-	configured := image.Parameters
+	configured := slices.Clip(image.Parameters)
 	if configured != nil && len(image.Resolution.Values) > 0 {
 		declared := false
 		for _, field := range configured {
@@ -166,14 +167,11 @@ func resolveImageCapabilityParameters(image *ImageCapabilityConfig, definitions 
 		return BadAuthRequest("图片参数配置无效：" + err.Error())
 	}
 	image.Parameters = parameters
-	return projectImageParameters(image)
+	return nil
 }
 
 // Legacy structs are an execution projection, never a second editable source.
-func projectImageParameters(image *ImageCapabilityConfig) error {
-	if err := protocol.ValidateImageParameters(image.Parameters); err != nil {
-		return BadAuthRequest(err.Error())
-	}
+func projectImageParameters(image *ImageCapabilityConfig) {
 	image.Quality = ImageQualityConfig{Default: "auto", Values: []string{}}
 	image.Resolution = ImageResolutionConfig{Default: "auto", Values: []string{}}
 	image.TransparentBackground = VideoBooleanConfig{}
@@ -244,7 +242,6 @@ func projectImageParameters(image *ImageCapabilityConfig) error {
 		}
 		image.Size.Presets = presets
 	}
-	return nil
 }
 
 func publicImageParameters(parameters []protocol.ImageParameter) []protocol.ImageParameter {
@@ -396,11 +393,36 @@ func formatImageParameterBound(value *float64) string {
 }
 
 func imageParameterAdmissionError(field, issue, message string) error {
-	return NewModelError(ErrCodeModelCapabilityNotSupported, message).WithDetails(map[string]any{
+	return imageParameterAdmissionErrorWithAllowed(field, issue, message, nil)
+}
+
+func imageParameterAdmissionErrorWithAllowed(field, issue, message string, allowedValues any) error {
+	details := map[string]any{
 		"field":   field,
 		"issue":   issue,
 		"message": message,
-	})
+	}
+	if allowedValues != nil {
+		details["allowedValues"] = allowedValues
+	}
+	return NewModelError(ErrCodeModelCapabilityNotSupported, message).WithDetails(details)
+}
+
+func imageParameterAllowedValues(p protocol.ImageParameter) any {
+	if len(p.Values) > 0 {
+		return append([]any(nil), p.Values...)
+	}
+	if p.Min != nil || p.Max != nil {
+		allowed := map[string]any{}
+		if p.Min != nil {
+			allowed["min"] = *p.Min
+		}
+		if p.Max != nil {
+			allowed["max"] = *p.Max
+		}
+		return allowed
+	}
+	return nil
 }
 
 func resolveImageParameterValues(parameters []protocol.ImageParameter, values map[string]any) (map[string]any, error) {
@@ -418,7 +440,7 @@ func resolveImageParameterValues(parameters []protocol.ImageParameter, values ma
 		}
 		value = imageParameterValue(p, value)
 		if !p.Accepts(value) {
-			return nil, imageParameterAdmissionError(p.Name, "unsupported_value", imageParameterUnsupportedMessage(p))
+			return nil, imageParameterAdmissionErrorWithAllowed(p.Name, "unsupported_value", imageParameterUnsupportedMessage(p), imageParameterAllowedValues(p))
 		}
 		// 校验通过后回填声明写法（2k → 2K），下游只接受声明值。
 		value = p.CanonicalValue(value)
