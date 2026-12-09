@@ -453,7 +453,7 @@ export const AgentChatMessage = memo(function AgentChatMessage({
     replyOptionsDisabled?: boolean;
 }) {
     const isUser = item.role === "user";
-	const reducedMotion = useReducedMotion();
+    const reducedMotion = useReducedMotion();
     const isSystem = item.role === "system";
     const displayedText = useTypewriterText(item.text, item.role === "assistant" && isStreaming && !reducedMotion);
     const formAnswer = item.formAnswer ?? (isUser ? parseCloudAgentFormAnswer(item.text) : undefined);
