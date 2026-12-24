@@ -21,6 +21,7 @@ import { resolveVideoMediaUrl } from "@/services/file-storage";
 import { hydrateCanvasVideoPreview } from "@/services/canvas-video-preview";
 import { type CanvasTheme } from "@/lib/canvas-theme";
 import { fitImageMaterialNodeSize, fitImageNodeSize, fitVideoNodeToSource } from "@/lib/canvas/canvas-node-size";
+import { CANVAS_BATCH_PREVIEW_LIMIT } from "@/lib/canvas/canvas-node-lod";
 import { getActiveUserScope } from "@/lib/user-scope";
 import { isCanvasImageActive, prepareCanvasImage, subscribeCanvasImageActivity } from "@/services/canvas-image-loader";
 import { useCachedResourceUrl } from "@/hooks/use-cached-resource-url";
@@ -532,14 +533,9 @@ export function ImageContent({
     const measuredSizeRef = useRef<{ width: number; height: number } | null>(null);
 
     /**
-     * 让节点跟随图片真实比例。
-     *
-     * 上传接口的 width/height 是可选的（services/api/resources.ts），拿不到时节点会落到
-     * 默认的横向比例，竖图就被放进一个宽盒子、两侧留黑。这里在图片解码后量真实尺寸并校正。
-     *
-     * 判据是「用户有没有手动定过尺寸」，**不是**「有没有量过尺寸」——后者会让所有已经
-     * 存过 naturalWidth 的旧节点永远得不到修正（第一版就是这么写的，所以没生效）。
-     * 手动拉过（manualSize）或自由比例（freeResize）的节点只补记尺寸、不动宽高。
+     * 图片解码后只补记原图真实尺寸，不重算节点显示大小：
+     * 节点尺寸以保存值为准，刷新/重开不能改变用户排好的布局（图在框内 object-contain）。
+     * 仅当节点尺寸缺失/异常时，才按原图比例给兜底尺寸。
      */
     const fitToImage = (element: HTMLImageElement, sourceSize?: { width?: number; height?: number }) => {
         // LibTV 已提供原图尺寸和节点尺寸；960px 缩略图不能反向覆盖这些数据。
@@ -552,17 +548,13 @@ export function ImageContent({
         updateMediaNode?.(node.id, (current) => {
             const metadata = current.metadata;
             const needsMetadata = metadata?.naturalWidth !== naturalWidth || metadata?.naturalHeight !== naturalHeight;
-            if (current.metadata?.freeResize || current.metadata?.manualSize || current.metadata?.locked) {
-                return needsMetadata ? { ...current, metadata: { ...metadata, naturalWidth, naturalHeight } } : current;
-            }
-            // 独立素材使用有界预览框；解码回调不能重新把细长文字放大成超宽节点。
+            const needsFallbackSize = !(current.width > 0 && current.height > 0);
+            if (!needsMetadata && !needsFallbackSize) return current;
             const materialPreview = metadata?.imageLayerMaterial || (metadata?.isBatchRoot && batchPreviewNodes?.some((child) => child.metadata?.imageLayerMaterial));
-            const size = materialPreview ? fitImageMaterialNodeSize(naturalWidth, naturalHeight) : fitImageNodeSize(naturalWidth, naturalHeight);
-            const needsResize = Math.abs(size.width - current.width) >= 1 || Math.abs(size.height - current.height) >= 1;
-            if (!needsMetadata && !needsResize) return current;
+            const size = needsFallbackSize ? (materialPreview ? fitImageMaterialNodeSize(naturalWidth, naturalHeight) : fitImageNodeSize(naturalWidth, naturalHeight)) : null;
             return {
                 ...current,
-                ...(needsResize ? size : {}),
+                ...(size || {}),
                 metadata: needsMetadata ? { ...metadata, naturalWidth, naturalHeight } : metadata,
             };
         });
@@ -906,17 +898,16 @@ export function BatchFrame({
         >
             {isBatchRoot ? (
                 <div className="pointer-events-none absolute inset-0 overflow-visible">
-                    {Array.from({ length: Math.min(batchCount - 1, 5) }).map((_, index) => (
+                    {Array.from({ length: Math.min(batchCount - 1, CANVAS_BATCH_PREVIEW_LIMIT) }).map((_, index) => (
                         <div
                             key={index}
-                            className="absolute rounded-[var(--r-lg)] transition-[transform,opacity] duration-200"
+                            className="absolute overflow-hidden rounded-[var(--node-radius)] motion-safe:transition-[transform,opacity] duration-200"
                             style={{
                                 inset: 0,
                                 background: theme.node.panel,
                                 boxShadow: `inset 0 0 0 1px ${theme.node.stroke}`,
                                 opacity: batchExpanded && !batchOpening ? 0.34 : 1,
-                                transform:
-                                    batchOpening || batchRecovering ? `translate(${54 + index * 22}px, ${20 + index * 12}px) rotate(${8 + index * 5}deg) scale(.98)` : `translate(${34 + index * 18}px, ${14 + index * 10}px) rotate(${6 + index * 4}deg)`,
+                                transform: batchOpening || batchRecovering ? `translate(${34 + index * 14}px, ${14 + index * 8}px) rotate(${6 + index * 4}deg)` : `translate(${2.4 * (index + 1)}%, ${3 * (index + 1)}%) rotate(${2 * (index + 1)}deg)`,
                                 zIndex: -index - 1,
                             }}
                         >

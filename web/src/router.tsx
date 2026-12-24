@@ -75,12 +75,15 @@ const ArkPortraitResultPage = preloadableLazy(() => import("@/pages/ark-portrait
 const CreatePage = workspaceRoutePages.create;
 const EcommercePage = workspaceRoutePages.ecommerce;
 const ImageWorkbenchPage = workspaceRoutePages.imageWorkbench;
+const MediaParsePage = workspaceRoutePages.mediaParse;
 const VideoWorkbenchPage = workspaceRoutePages.videoWorkbench;
 const NotFound = preloadableLazy(() => import("@/pages/not-found"));
 const SkillsPage = workspaceRoutePages.skills;
 const SkillWorkbenchPage = workspaceRoutePages.skillWorkbench;
 const PluginsPage = workspaceRoutePages.plugins;
 const EagleLibraryPage = workspaceRoutePages.eagleLibrary;
+const BridgePage = workspaceRoutePages.bridge;
+const BridgePairPage = workspaceRoutePages.bridgePair;
 const TasksPage = workspaceRoutePages.tasks;
 const ProjectsPage = workspaceRoutePages.projects;
 const ProjectDetailPage = workspaceRoutePages.projectDetail;
@@ -166,6 +169,7 @@ const routes: RouteObject[] = [
             { path: "/", element: deferred(<CreatePage />) },
             { path: "/create", element: deferred(<CreatePage />) },
             { path: "/ecommerce", element: <RequireAuth>{deferred(<EcommercePage />)}</RequireAuth> },
+            { path: "/toolbox/media-parse", element: <RequireAuth>{deferred(<MediaParsePage />)}</RequireAuth> },
             {
                 path: "/toolbox/image",
                 element: (
@@ -232,6 +236,22 @@ const routes: RouteObject[] = [
                 element: (
                     <RequireAuth>
                         <RequireFeature feature="pluginCenterEnabled">{deferred(<EagleLibraryPage />)}</RequireFeature>
+                    </RequireAuth>
+                ),
+            },
+            {
+                path: "/bridge",
+                element: (
+                    <RequireAuth>
+                        <RequireFeature feature="localBridgeEnabled">{deferred(<BridgePage />)}</RequireFeature>
+                    </RequireAuth>
+                ),
+            },
+            {
+                path: "/bridge/pair",
+                element: (
+                    <RequireAuth>
+                        <RequireFeature feature="localBridgeEnabled">{deferred(<BridgePairPage />)}</RequireFeature>
                     </RequireAuth>
                 ),
             },

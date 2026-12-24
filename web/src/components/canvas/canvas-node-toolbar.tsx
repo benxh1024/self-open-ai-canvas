@@ -6,6 +6,7 @@ import type { MenuProps } from "antd";
 import { Camera, Check, ChevronDown, ChevronRight, Ellipsis, Palette, Plus, SlidersHorizontal, Wrench } from "lucide-react";
 
 import { canvasDockStyle } from "@/lib/canvas/canvas-aceternity-style";
+import { CANVAS_THUMBNAIL_WIDTH } from "@/lib/canvas/canvas-node-lod";
 import { avoidCanvasNodePanels, canvasNodePanelBounds, canvasOverlayBounds, canvasToolbarLayoutLevel, observeCanvasOverlayBounds, subscribeCanvasNodePanelBounds } from "@/lib/canvas/canvas-overlay-layout";
 import { ASSET_ASSIGNABLE_CATEGORY_OPTIONS } from "@/lib/asset-category";
 import { canvasThemes } from "@/lib/canvas-theme";
@@ -31,8 +32,9 @@ type CanvasNodeToolbarProps = {
     node: CanvasNodeData | null;
     viewport: ViewportTransform;
     containerRef: RefObject<HTMLDivElement | null>;
-    onKeep: (nodeId: string) => void;
-    onLeave: () => void;
+    /** 只读画布按悬停显示，编辑画布由单选状态控制。 */
+    onKeep?: (nodeId: string) => void;
+    onLeave?: () => void;
     onInfo: (node: CanvasNodeData) => void;
     onEditText: (node: CanvasNodeData) => void;
     onDecreaseFont: (node: CanvasNodeData) => void;
@@ -164,7 +166,11 @@ export function CanvasNodeToolbar({
 }: CanvasNodeToolbarProps) {
     const [openMenuId, setOpenMenuId] = useState<string | null>(null);
     const [containerWidth, setContainerWidth] = useState(1000);
-    const [layoutLevel, setLayoutLevel] = useState(0);
+    // 小图即使在宽屏上也只展开常用工具，按提交后的缩放比例切档。
+    const imageWidth = node?.type === CanvasNodeType.Image ? node.width * viewport.k : Infinity;
+    const minimumLevel = imageWidth < CANVAS_THUMBNAIL_WIDTH ? 2 : imageWidth < 320 ? 1 : 0;
+    const [fitLevel, setFitLevel] = useState(0);
+    const layoutLevel = Math.max(minimumLevel, fitLevel);
     const measuredToolbarWidths = useRef<number[]>([0, 0, 0]);
     const [anchor, setAnchor] = useState<{ left: number; top: number } | null>(null);
     const toolbarRef = useRef<HTMLDivElement>(null);
@@ -179,10 +185,10 @@ export function CanvasNodeToolbar({
         setOpenMenuId(null);
     }, [node?.id]);
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         measuredToolbarWidths.current = [0, 0, 0];
-        setLayoutLevel(0);
-    }, [node?.id, workspaceMode]);
+        setFitLevel(0);
+    }, [node?.id, workspaceMode, minimumLevel]);
 
     useLayoutEffect(() => {
         const container = containerRef.current;
@@ -201,8 +207,6 @@ export function CanvasNodeToolbar({
         let liveDragOffset: Position | null = null;
         let containerRect = container.getBoundingClientRect();
         let availableBounds = canvasOverlayBounds(containerRect);
-        let toolbarWidth = toolbarRef.current?.offsetWidth || 0;
-        let toolbarHeight = toolbarRef.current?.offsetHeight || 44;
         const update = () => {
             // 视口预览帧已经修改了世界层 transform；直接用节点世界坐标计算，
             // 避免随后读取 getBoundingClientRect() 强制同步布局。
@@ -213,13 +217,10 @@ export function CanvasNodeToolbar({
             const nodeLeft = liveViewport.x + (visualNode.position.x + offsetX) * scale;
             const nodeTop = liveViewport.y + (visualNode.position.y + offsetY) * scale;
             const nodeWidth = visualNode.width * scale;
-            const preferredLeft = nodeLeft + nodeWidth / 2;
-            const halfToolbar = toolbarWidth / 2;
-            const preferredAnchorLeft = Math.min(Math.max(preferredLeft, availableBounds.left + halfToolbar), Math.max(availableBounds.left + halfToolbar, availableBounds.right - halfToolbar));
-            const above = nodeTop - 30;
-            const preferredAnchorTop = Math.max(availableBounds.top + toolbarHeight, Math.min(above, availableBounds.bottom));
-            // 面板在定位时发布矩形；这里不读取 DOM，可在实时平移和尺寸收敛后继续避让。
-            const { left, top } = avoidCanvasNodePanels({ left: preferredAnchorLeft, top: preferredAnchorTop }, { width: toolbarWidth, height: toolbarHeight }, availableBounds, canvasNodePanelBounds(container));
+            // 工具条固定在节点正上方，不做视口钳制/避让移位：节点靠边时允许超出屏幕，
+            // 避免工具条被推回视口内遮盖节点；其二级菜单同样锚定工具条向上展开。
+            const left = nodeLeft + nodeWidth / 2;
+            const top = nodeTop - 30;
             if (toolbarRef.current) {
                 toolbarRef.current.style.transform = `translate3d(${left}px, ${top}px, 0)`;
                 return;
@@ -237,13 +238,12 @@ export function CanvasNodeToolbar({
         };
         const measure = () => {
             containerRect = container.getBoundingClientRect();
-            toolbarWidth = toolbarRef.current?.offsetWidth || 0;
-            toolbarHeight = toolbarRef.current?.offsetHeight || 44;
             const availableWidth = Math.max(0, availableBounds.right - availableBounds.left);
             const dock = toolbarRef.current?.firstElementChild as HTMLElement | null;
             if (dock) {
                 measuredToolbarWidths.current[layoutLevel] = dock.scrollWidth;
-                setLayoutLevel(canvasToolbarLayoutLevel(availableWidth, measuredToolbarWidths.current, layoutLevel));
+                const widths = measuredToolbarWidths.current;
+                setFitLevel(widths[minimumLevel] ? canvasToolbarLayoutLevel(availableWidth, widths, layoutLevel) : minimumLevel);
             }
             setContainerWidth(availableWidth);
             scheduleUpdate();
@@ -257,7 +257,6 @@ export function CanvasNodeToolbar({
             availableBounds = bounds;
             measure();
         });
-        const unsubscribePanels = subscribeCanvasNodePanelBounds(container, () => scheduleUpdate());
         const unsubscribeViewport = subscribeCanvasGraphicsViewportPreview(container, scheduleUpdate);
         const unsubscribeResize = resizeMotion?.subscribeNode(node.id, () => scheduleUpdate());
         const unsubscribeDrag = subscribeCanvasNodeDragPreview(container, (preview) => {
@@ -269,13 +268,12 @@ export function CanvasNodeToolbar({
             disposed = true;
             resizeObserver.disconnect();
             stopBounds();
-            unsubscribePanels();
             unsubscribeViewport();
             unsubscribeResize?.();
             unsubscribeDrag();
             window.removeEventListener("resize", measure);
         };
-    }, [anchor === null, containerRef, layoutLevel, node, resizeMotion, viewport.k, viewport.x, viewport.y]);
+    }, [anchor === null, containerRef, layoutLevel, minimumLevel, node, resizeMotion, viewport.k, viewport.x, viewport.y]);
 
     if (!node || !anchor) return null;
 
@@ -414,8 +412,8 @@ export function CanvasNodeToolbar({
     const processMenuLabel = compact ? "工具" : isVideo ? "视频工具" : isImage ? "图片工具" : isAudio ? "音频处理" : "文本调整";
     const handleMenuOpenChange = (menuId: string, open: boolean) => {
         setOpenMenuId((current) => (open ? menuId : current === menuId ? null : current));
-        if (open) onKeep(node.id);
-        else if (!toolbarRef.current?.contains(document.activeElement)) onLeave();
+        if (open) onKeep?.(node.id);
+        else if (!toolbarRef.current?.contains(document.activeElement)) onLeave?.();
     };
     const dockStyle = canvasDockStyle(theme, theme.node.text);
 
@@ -425,25 +423,21 @@ export function CanvasNodeToolbar({
             data-popover-anchor-container
             className="canvas-node-toolbar absolute z-[var(--z-node-toolbar)] -translate-x-1/2 -translate-y-full"
             style={{ left: 0, top: 0, transform: `translate3d(${anchor.left}px, ${anchor.top}px, 0)`, width: "max-content", maxWidth: containerWidth, color: theme.node.text }}
-            onMouseEnter={() => onKeep(node.id)}
+            onMouseEnter={() => onKeep?.(node.id)}
             onMouseLeave={() => {
-                if (!openMenuId) onLeave();
+                if (!openMenuId) onLeave?.();
             }}
             onMouseDown={(event) => event.stopPropagation()}
             onPointerDown={(event) => event.stopPropagation()}
             data-canvas-no-zoom
+            data-canvas-node-toolbar
             onKeyDown={(event) => event.stopPropagation()}
-            onFocus={() => onKeep(node.id)}
+            onFocus={() => onKeep?.(node.id)}
             onBlur={(event) => {
-                if (!event.currentTarget.contains(event.relatedTarget) && !openMenuId) onLeave();
+                if (!event.currentTarget.contains(event.relatedTarget) && !openMenuId) onLeave?.();
             }}
         >
-            <div
-                role="toolbar"
-                aria-label="节点快捷工具"
-                className="canvas-node-toolbar-dock flex h-11 max-w-full items-center gap-0.5 overflow-visible rounded-[var(--dock-radius-tight)] border px-2 backdrop-blur-2xl"
-                style={{ ...dockStyle, borderColor: "color-mix(in srgb, currentColor 8%, transparent)" }}
-            >
+            <div role="toolbar" aria-label="节点快捷工具" className="canvas-node-toolbar-dock flex h-11 max-w-full items-center gap-0.5 overflow-visible rounded-[var(--dock-radius-tight)] border px-2" style={dockStyle}>
                 {primaryTools.map((tool) => (
                     <NodeDockToolButton key={tool.id} tool={tool} iconOnly={narrow} />
                 ))}
@@ -648,10 +642,10 @@ function NodeDockMenuButton({
             open={open}
             trigger={["click"]}
             placement={placement}
-            autoAdjustOverflow
-            // rc-trigger preserves the placement offset while shifting. Use measured
-            // padding for the gap so either flipped placement stays inside the viewport.
-            align={{ offset: [0, 0], overflow: { adjustX: true, adjustY: true, shiftX: true, shiftY: true } }}
+            // 二级菜单固定在节点上方的工具条处向上展开，允许超出屏幕；
+            // 不做视口翻转/移位，否则菜单会被推回视口内遮盖节点。
+            autoAdjustOverflow={false}
+            align={{ offset: [0, 0], overflow: { adjustX: false, adjustY: false, shiftX: false, shiftY: false } }}
             styles={{ root: { paddingBlock: 12 } }}
             onOpenChange={(nextOpen, info) => {
                 if (info.source === "trigger") onOpenChange(menuId, nextOpen);

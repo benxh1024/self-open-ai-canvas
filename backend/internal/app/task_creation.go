@@ -7,6 +7,7 @@ import (
 	"maps"
 	"strings"
 
+	"yingce/backend/internal/imagebilling"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 
@@ -178,10 +179,9 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 		return nil, BadAuthRequest(fmt.Sprintf("同时排队或运行的任务最多 %d 个，请等待已有任务完成", policy.Task.ActiveTaskLimit))
 	}
 	// 媒体任务在扣费和调用上游前确认账号文件容量，避免容量已满仍然计费却无法回存产物。
-	// 调用方已持锁时走不加锁的版本；这里不能再抢同一把 storageMu。
 	var capacityErr error
-	if req.callerHoldsStorageMu {
-		capacityErr = s.requireStoredFileCapacityWhileLocked(userID, taskType, policy)
+	if req.approvalTx != nil {
+		capacityErr = requireStoredFileCapacityWhileLocked(req.approvalTx, userID, taskType, policy)
 	} else {
 		capacityErr = s.requireStoredFileCapacityForTask(userID, taskType, policy)
 	}
@@ -253,7 +253,7 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 			return nil, BadAuthRequest("模型调用报价超过本轮 Agent 积分上限，尚未创建任务或扣费")
 		}
 		switch billingOrder.BillingMode {
-		case "fixed_request", "per_second", "token":
+		case "fixed_request", "per_second", "token", imagebilling.Mode:
 			billingOrder.ChargeLimitSet = true
 			billingOrder.ChargeLimitMicrocredits = billingOrder.AmountMicrocredits
 			task.AuthorizedChargeMicrocredits = billingOrder.AmountMicrocredits

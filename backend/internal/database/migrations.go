@@ -13,7 +13,7 @@ import (
 	"gorm.io/gorm"
 )
 
-const CurrentSchemaVersion int64 = 126
+const CurrentSchemaVersion int64 = 131
 
 const baselineSchemaChecksum = "sha256:open-ai-canvas-schema-v1-20260830"
 const schemaMigrationAppliedAtIndexChecksum = "sha256:schema-migrations-applied-at-index-v2-20260830"
@@ -475,6 +475,57 @@ var schemaMigrations = []migration{
 	{version: 126, name: "database_backup_jobs", checksum: "sha256:database-backup-jobs-v126", apply: func(tx *gorm.DB) error {
 		return tx.AutoMigrate(&model.DatabaseBackup{})
 	}},
+	{version: 127, name: "drama_episode_warnings", checksum: "sha256:drama-episode-warnings-v127", apply: func(tx *gorm.DB) error {
+		if tx.Migrator().HasColumn(&model.DramaEpisode{}, "Warning") {
+			return nil
+		}
+		return tx.Migrator().AddColumn(&model.DramaEpisode{}, "Warning")
+	}},
+	{version: 128, name: "yingce_bridge_local_execution", checksum: "sha256:yingce-bridge-local-execution-v128", apply: func(tx *gorm.DB) error {
+		return tx.AutoMigrate(
+			&model.BridgeDevice{},
+			&model.BridgePairingSession{},
+			&model.BridgeCapabilitySnapshot{},
+			&model.BridgeJob{},
+			&model.BridgeJobAttempt{},
+			&model.BridgeControlOutbox{},
+			&model.BridgeJobEvent{},
+		)
+	}},
+	{version: 129, name: "yingce_bridge_m2_orchestration", checksum: "sha256:yingce-bridge-m2-orchestration-v129", apply: func(tx *gorm.DB) error {
+		for _, change := range []struct {
+			entity any
+			fields []string
+		}{
+			{&model.BridgeDevice{}, []string{"RolesJSON", "TagsJSON", "Description", "MaxConcurrency"}},
+			{&model.BridgeJob{}, []string{"ProgressPct", "ProgressMessage", "InputArtifactsJSON", "OutputArtifactsJSON"}},
+		} {
+			for _, field := range change.fields {
+				if !tx.Migrator().HasColumn(change.entity, field) {
+					if err := tx.Migrator().AddColumn(change.entity, field); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		return tx.AutoMigrate(&model.BridgeArtifact{}, &model.BridgeSessionGrant{})
+	}},
+	{version: 131, name: "upload_reservation_cross_limit", checksum: "sha256:upload-reservation-cross-limit-v131-20261223", apply: func(tx *gorm.DB) error {
+		if !tx.Migrator().HasTable(&model.UploadReservation{}) {
+			if err := tx.AutoMigrate(&model.UploadReservation{}); err != nil {
+				return err
+			}
+		} else {
+			for _, field := range []string{"Kind", "AllowCrossLimit"} {
+				if !tx.Migrator().HasColumn(&model.UploadReservation{}, field) {
+					if err := tx.Migrator().AddColumn(&model.UploadReservation{}, field); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		return tx.AutoMigrate(&model.UploadStorageLock{})
+	}},
 }
 
 func migratePaymentReconciliationBillImport(tx *gorm.DB) error {
@@ -893,6 +944,7 @@ var yingceSchemaMigrations = []migration{
 	}},
 	{version: 4, name: "official_recommendation_consent", checksum: "sha256:official-recommendation-consent-v64-20261031", apply: func(tx *gorm.DB) error { return tx.AutoMigrate(&model.OfficialAssetRecommendation{}) }},
 	{version: 5, name: "membership_cards", checksum: "sha256:yingce-membership-cards-v1", apply: migrateMembershipCards},
+	{version: 6, name: "media_parse_logs", checksum: "sha256:yingce-media-parse-logs-v1", apply: func(tx *gorm.DB) error { return tx.AutoMigrate(&model.MediaParseLog{}) }},
 }
 
 // migrateDramaCastVoiceLooks 为短剧设定补角色声音（声音库条目与样本音频）和造型（所属角色、造型名、默认适用章节）。

@@ -27,6 +27,8 @@ import { Button, Input, Popover } from "antd";
 import { CanvasAnchoredDropdown as Dropdown } from "./canvas-anchored-dropdown";
 import type { AgentContextPhase, AgentContextUsageView } from "@/lib/canvas/agent-context-usage";
 import { AgentActivityFeed, AgentChatMessage, AgentWorkingMessage, type CloudAgentChatMessage } from "./canvas-cloud-agent-chat-ui";
+import { AgentMediaResultCard } from "./canvas-agent-media-result-card";
+import type { AgentMediaResult } from "@/lib/canvas/cloud-agent-media-results";
 import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import type { CanvasNodeData } from "@/types/canvas";
 import type { AgentCanvasUndoState, AgentCanvasUndoTarget } from "@/lib/canvas/agent-canvas-undo";
@@ -74,6 +76,7 @@ export const AgentLauncher = memo(function AgentLauncher({
     const { avatar: avatarPreference } = usePersonalAppearancePreferences();
     const themeCapsule = avatarPreference === "site" && pack?.launcher?.defaultForm === "capsule" && appearance.avatarType === "bundle" && !appearance.avatarBundleResourceId && appearance.avatarAssetScope !== "personal";
     const live = appearance.avatarType === "live2d" && Boolean(appearance.live2dResourceId && appearance.live2dEntry);
+    const imageAvatar = appearance.avatarType === "image" && Boolean(appearance.avatarImage);
     const avatarState = agentAvatarStateForRunStatus(status);
     const assetScope = appearance.avatarAssetScope ?? "public";
     const bundleManifestURL = appearance.avatarBundleResourceId ? agentAvatarBundleFileURL(appearance.avatarBundleResourceId, "avatar.json", assetScope, appearanceRevision) : "/doll/avatar.json";
@@ -118,11 +121,20 @@ export const AgentLauncher = memo(function AgentLauncher({
         window.addEventListener("resize", resize);
         return () => window.removeEventListener("resize", resize);
     }, []);
-    const [collapsed, setCollapsed] = useState(readAgentLauncherCollapsed);
+    const pathname = workspacePagePath(useLocation().pathname);
+    const inParser = pathname === "/toolbox/media-parse";
+    // 素材解析的操作区靠右，默认使用小入口。在这里展开不会改写其他页面的偏好。
+    const [parserCollapsed, setParserCollapsed] = useState(true);
+    const [preferredCollapsed, setCollapsed] = useState(readAgentLauncherCollapsed);
+    const collapsed = inParser ? parserCollapsed : preferredCollapsed;
     const toggleCollapsed = () => {
         const next = !collapsed;
-        setCollapsed(next);
         if (next) setReadyBundleURL("");
+        if (inParser) {
+            setParserCollapsed(next);
+            return;
+        }
+        setCollapsed(next);
         try {
             if (next) localStorage.setItem(AGENT_LAUNCHER_COLLAPSED_KEY, "1");
             else localStorage.removeItem(AGENT_LAUNCHER_COLLAPSED_KEY);
@@ -134,9 +146,8 @@ export const AgentLauncher = memo(function AgentLauncher({
     // 动作切换保留上一帧，只在首次加载或更换动画包时展示占位。
     const avatarLoading = !collapsed && (bundleManifestLoading || !appearanceResolved || (media && readyBundleURL !== bundleManifestURL));
     const showBuiltinPoster = appearanceResolved && !collapsed && appearance.avatarType === "bundle" && !appearance.avatarBundleResourceId && (bundleManifestLoading || media);
-    const aspectRatio = live ? 0.75 : bundleManifest ? bundleManifest.width / bundleManifest.height : appearance.avatarType === "bundle" ? 480 / 432 : 1;
-    const largeAvatar = live || media || bundleManifestLoading;
-    const pathname = workspacePagePath(useLocation().pathname);
+    const aspectRatio = live ? 0.75 : imageAvatar ? 0.72 : bundleManifest ? bundleManifest.width / bundleManifest.height : appearance.avatarType === "bundle" ? 480 / 432 : 1;
+    const largeAvatar = live || media || bundleManifestLoading || imageAvatar;
     const inCanvasEditor = Boolean(matchPath("/canvas/:id", pathname));
     // 正文距右边缘 20px，额外留出滚动条和拖动热区。
     const capsule = themeCapsule && !inCanvasEditor && !collapsed && viewport.width >= 640;
@@ -147,7 +158,8 @@ export const AgentLauncher = memo(function AgentLauncher({
     const keepsAvatarSize = largeAvatar && !collapsed;
     const height = capsule ? 40 : compactOrb ? 48 : collapsed ? AGENT_LAUNCHER_COLLAPSED_SIZE : keepsAvatarSize ? resolveAgentLauncherAvatarHeight(appearance.avatarHeight, aspectRatio, viewport, inCanvasEditor) : 76;
     const width = capsule ? Math.min(180, 52 + Array.from(capsuleText).length * 14) : compactOrb ? 48 : collapsed ? AGENT_LAUNCHER_COLLAPSED_SIZE : keepsAvatarSize ? Math.round(height * aspectRatio) : 76;
-    const { position, dragging, handlers } = useAgentLauncherPosition(onOpen, width, height, inCanvasEditor, minRight);
+    const compactParser = inParser && viewport.width < 768 && collapsed;
+    const { position, dragging, handlers } = useAgentLauncherPosition(onOpen, width, height, inCanvasEditor, minRight, compactParser ? 20 : undefined);
     const { onClick, onKeyDown, onDoubleClick, ...pointerHandlers } = handlers;
     // 大形象的外框大多是透明像素：外框不接收指针，只有身体热区可点、可拖，透明处的点击落到下面的页面。
     // 键盘聚焦与激活仍在按钮上；小圆球和默认 76px 入口整块可点。
@@ -170,7 +182,7 @@ export const AgentLauncher = memo(function AgentLauncher({
                     reducedMotion && "is-reduced-motion",
                     bodyHitOnly && "is-body-hit",
                     keepsAvatarSize && live && "canvas-agent-launcher-live2d",
-                    keepsAvatarSize && (media || bundleManifestLoading) && "canvas-agent-launcher-media",
+                    keepsAvatarSize && (media || bundleManifestLoading || imageAvatar) && "canvas-agent-launcher-media",
                 )}
                 style={{ ...position, width, height, color: theme.node.text, "--canvas-agent-launcher-shadow": theme.spatial.shadow, ...(hidden ? { display: "none" } : null) } as CSSProperties}
                 aria-hidden={hidden || undefined}
@@ -194,7 +206,9 @@ export const AgentLauncher = memo(function AgentLauncher({
                     </>
                 ) : collapsed || compactOrb ? (
                     <AgentOrb state={agentOrbStateForAvatar(avatarState)} size={30} color="#7164f6" />
-                ) : !appearanceResolved ? null : live ? (
+                ) : !appearanceResolved ? null : imageAvatar ? (
+                    <img src={appearance.avatarImage} className="canvas-agent-launcher-image" alt="" aria-hidden="true" draggable={false} />
+                ) : live ? (
                     <Live2DAvatar
                         url={live2DModelURL(appearance.live2dResourceId, appearance.live2dEntry, assetScope)}
                         width={width}
@@ -569,9 +583,12 @@ function agentReplyOptionsTarget(messages: readonly CloudAgentChatMessage[]): { 
     return null;
 }
 
+const EMPTY_MEDIA_RESULTS: readonly AgentMediaResult[] = [];
+
 export function AgentConversation({
     theme,
     messages,
+    mediaResults = EMPTY_MEDIA_RESULTS,
     references,
     busy,
     activity = "running",
@@ -601,6 +618,8 @@ export function AgentConversation({
 }: {
     theme: CanvasTheme;
     messages: CloudAgentChatMessage[];
+    /** 批次里已成功的条目；时间线在批次消息的位置出结果卡，封面和比例取自画布节点。 */
+    mediaResults?: readonly AgentMediaResult[];
     references: CanvasResourceReference[];
     busy: boolean;
     activity?: "submitting" | "queued" | "running" | "stopping";
@@ -725,19 +744,26 @@ export function AgentConversation({
                     ) : null}
                     {segments.slice(startIndex).map((segment, offset) => {
                         const index = startIndex + offset;
-                        return segment.kind === "activity" ? (
-                            <AgentActivityFeed
-                                key={segment.key}
-                                items={segment.items}
-                                onInspect={pauseFollow}
-                                theme={theme}
-                                references={linkReferences}
-                                onFocusNode={onFocusNode}
-                                onUndo={onUndo ? stableUndo : undefined}
-                                undoStates={undoStates}
-                                live={liveActivity && index === segments.length - 1}
-                            />
-                        ) : (
+                        if (segment.kind === "activity") {
+                            return (
+                                <AgentActivityFeed
+                                    key={segment.key}
+                                    items={segment.items}
+                                    onInspect={pauseFollow}
+                                    theme={theme}
+                                    references={linkReferences}
+                                    onFocusNode={onFocusNode}
+                                    onUndo={onUndo ? stableUndo : undefined}
+                                    undoStates={undoStates}
+                                    live={liveActivity && index === segments.length - 1}
+                                />
+                            );
+                        }
+                        if (segment.kind === "media") {
+                            const result = mediaResults.find((item) => item.id === segment.item.id);
+                            return result ? <AgentMediaResultCard key={segment.key} result={result} onFocusNode={onFocusNode} /> : null;
+                        }
+                        return (
                             <AgentChatMessage
                                 key={segment.key}
                                 item={segment.item}

@@ -80,6 +80,7 @@ export const jaJP: Messages = {
             settings: "設定",
             toolboxImage: "画像生成",
             toolboxVideo: "動画生成",
+            mediaParse: "素材解析",
         },
     },
     shell: {
@@ -217,6 +218,9 @@ export const jaJP: Messages = {
             displayNamePlaceholder: "表示名（任意）",
             emailOptional: "メール（任意）",
             emailPlaceholder: "メール（任意）ログインと本人確認に使用",
+            referralCode: "紹介コード（任意）",
+            referralCodePlaceholder: "紹介コード（任意・8文字の英数字）",
+            referralCodeInvalidHint: "紹介コードは8文字の英数字（I・L・O・0・1を除く）です。形式が無効でも登録は完了しますが、紹介関係は紐付けられません。",
             method: "認証方法",
             password: "パスワード",
             passwordPlaceholder: "パスワード（8 文字以上）",

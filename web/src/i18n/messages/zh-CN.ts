@@ -81,6 +81,7 @@ export const zhCN = {
             settings: "设置",
             toolboxImage: "图片生成",
             toolboxVideo: "视频生成",
+            mediaParse: "素材解析",
         },
     },
     shell: {
@@ -218,6 +219,9 @@ export const zhCN = {
             displayNamePlaceholder: "显示名称（选填）",
             emailOptional: "邮箱（可选）",
             emailPlaceholder: "邮箱（选填），用于登录与安全验证",
+            referralCode: "推广码（选填）",
+            referralCodePlaceholder: "推广码（选填，8 位字母或数字）",
+            referralCodeInvalidHint: "推广码应为 8 位字母或数字（不含 I、L、O、0、1）；格式无效时仍可完成注册，但不会绑定推广关系。",
             method: "注册验证方式",
             password: "密码",
             passwordPlaceholder: "密码（至少 8 位）",
