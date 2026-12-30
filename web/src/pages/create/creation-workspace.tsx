@@ -6,16 +6,38 @@ import { imageResolutionUsesQuality, imageSizePresets } from "@/lib/image-size-p
 import { createPortal } from "react-dom";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, Popover } from "antd";
+import { Button, Dropdown, Popover } from "antd";
 import { useWorkspaceTopBarMount } from "@/components/layout/workspace-top-bar-extension";
 import { Tooltip } from "@/components/ui/base/tooltip";
 import { Reorder, LayoutGroup, motion, useReducedMotion } from "motion/react";
 import { type ThinkingLevel, type ThinkingRequest } from "@/lib/text-thinking";
 import { ThinkingLevelSlider } from "@/components/thinking-level-slider";
-import { ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Clapperboard, Film, History, Image as ImageIcon, LoaderCircle, Maximize2, MessageSquareText, Minimize2, Plus, SlidersHorizontal, Trash2, Waves, X, Orbit, PenLine } from "lucide-react";
+import {
+    ArrowUp,
+    ChevronDown,
+    ChevronLeft,
+    ChevronRight,
+    Clapperboard,
+    Film,
+    History,
+    Image as ImageIcon,
+    ImagePlus,
+    LoaderCircle,
+    Maximize2,
+    MessageSquareText,
+    Minimize2,
+    Plus,
+    SlidersHorizontal,
+    Trash2,
+    WandSparkles,
+    Waves,
+    X,
+    Orbit,
+    PenLine,
+} from "lucide-react";
 
 import { WorkingGlow } from "@/components/ai/working-indicator";
-import { CanvasResourceMentionTextarea } from "@/components/canvas/canvas-resource-mention-textarea";
+import { CanvasResourceMentionTextarea, type CanvasResourceMentionTextareaActions } from "@/components/canvas/canvas-resource-mention-textarea";
 import { VoiceRecordingButton } from "@/components/conversation/voice-recording-button";
 import { SpotlightSurface } from "@/components/ui/aceternity/spotlight-surface";
 import { CreationModelPicker } from "./creation-model-picker";
@@ -151,6 +173,7 @@ export function CreationWorkspaceToolbar({
 
 type ComposerProps = {
     variant: "empty" | "thread";
+    studio?: { modePicker: ReactNode; history: ReactNode; canUseSkills: boolean; landing?: boolean };
     mode: CreationMode;
     prompt: string;
     setPrompt: (value: string) => void;
@@ -217,6 +240,7 @@ function clampCreationPromptHeight(height: number) {
 }
 
 export function CreationComposer(props: ComposerProps) {
+    const editorActions = useRef<CanvasResourceMentionTextareaActions>(null);
     const { t } = useTranslation();
     const [referenceDragOver, setReferenceDragOver] = useState(false);
     const [previewUrl, setPreviewUrl] = useState("");
@@ -277,7 +301,17 @@ export function CreationComposer(props: ComposerProps) {
     const generationCredits = routeQuote ? batchQuoteTotal(routeQuote.amountMicrocredits, props.mode === "image" ? imageTaskCount : 1) : credits;
     const showCost = creditsEnabled && generationCredits !== null && generationCredits !== undefined;
     const formattedCredits = generationCredits?.toLocaleString("zh-CN", { maximumFractionDigits: 6 });
-    const actionLabel = props.referenceReplacementBusy ? "正在替换参考图" : interactionBusy || (props.generationActive && !canSubmit) ? "生成中" : showCost ? `${!userId || routeQuote?.estimated ? "预估" : "消耗"} ${formattedCredits} 积分，发送` : "发送";
+    const landing = props.variant === "empty" && props.studio?.landing;
+    const submitText = landing ? t(`create.landing.submit.${props.mode}`) : "开始创作";
+    const actionLabel = props.referenceReplacementBusy
+        ? "正在替换参考图"
+        : interactionBusy || (props.generationActive && !canSubmit)
+          ? "生成中"
+          : showCost
+            ? `${!userId || routeQuote?.estimated ? "预估" : "消耗"} ${formattedCredits} 积分，${landing ? submitText : "发送"}`
+            : landing
+              ? submitText
+              : "发送";
     // Send-button working state must span the WHOLE generation (not just the
     // submit-lock window): spinner + glow stay while a message is pending and
     // the composer is empty; typing a next prompt returns the arrow so the
@@ -285,11 +319,19 @@ export function CreationComposer(props: ComposerProps) {
     const showWorkingSpinner = interactionBusy || (props.generationActive && !canSubmit);
     const showWorkingGlow = props.generationActive && !canSubmit;
     const placeholder = props.mode === "text" ? "描述你的故事、角色或想继续讨论的创意" : props.mode === "image" ? "描述画面、人物、场景、构图与风格" : "描述镜头内容、运动、光线与节奏";
-    const emptyPlaceholder = "输入你的镜头、画面或故事。也可以添加参考图开始创作";
+    const emptyPlaceholder = landing ? t(`create.landing.placeholder.${props.mode}`) : "输入你的镜头、画面或故事。也可以添加参考图开始创作";
     const imageReferencesSupported = props.imageProfile.references.maxImages > 0;
     const referencesSupported = props.mode === "image" ? imageReferencesSupported : props.mode !== "video" || props.maxReferences > 0;
     const canAddMoreReferences = referencesSupported && props.attachments.length < props.maxReferences;
-    const addReferenceLabel = interactionBusy ? (props.referenceReplacementBusy ? "正在替换参考图" : "生成中暂不能添加参考内容") : canAddMoreReferences ? "添加更多参考内容" : `已达到当前模型的参考内容上限（${props.maxReferences} 个）`;
+    const addReferenceLabel = interactionBusy
+        ? props.referenceReplacementBusy
+            ? "正在替换参考图"
+            : "生成中暂不能添加参考内容"
+        : landing && !referencesSupported
+          ? "请选择支持参考素材的模型"
+          : canAddMoreReferences
+            ? "添加更多参考内容"
+            : `已达到当前模型的参考内容上限（${props.maxReferences} 个）`;
     const handlePromptContentSizeChange = useCallback((naturalHeight: number) => {
         const nextHeight = clampCreationPromptHeight(naturalHeight);
         setPromptHeight((currentHeight) => (currentHeight === nextHeight ? currentHeight : nextHeight));
@@ -404,6 +446,8 @@ export function CreationComposer(props: ComposerProps) {
     // 首页空态嵌在 CreationModeCard 里：外框、投影和悬停描边由卡片统一提供。指针高光也关掉，
     // 否则高光停在页签下沿，会把选中页签和内容面切成两块。
     const embedded = props.variant === "empty";
+    const studio = embedded && props.studio;
+    const voice = <VoiceRecordingButton className="creation-voice-trigger" disabled={interactionBusy} onTranscribed={(text) => props.setPrompt(props.prompt.trim() ? `${props.prompt} ${text}` : text)} />;
     const clearButton =
         props.prompt.trim() || props.attachments.length || props.references.some((reference) => reference.active) ? (
             <Tooltip title="清空提示词和参考内容">
@@ -449,10 +493,25 @@ export function CreationComposer(props: ComposerProps) {
                 </div>
             ) : null}
             <div className="creation-chat-writing-surface">
+                {studio && (landing || referencesSupported) && !props.attachments.length ? (
+                    <Tooltip title={addReferenceLabel}>
+                        <button type="button" className="studio-reference" onClick={props.onOpenLibrary} disabled={interactionBusy || !canAddMoreReferences} aria-label={addReferenceLabel}>
+                            {landing ? (
+                                <>
+                                    <ImagePlus size={18} aria-hidden />
+                                    <span>{t("create.landing.reference")}</span>
+                                </>
+                            ) : (
+                                <Plus aria-hidden />
+                            )}
+                        </button>
+                    </Tooltip>
+                ) : null}
                 <div className="creation-chat-editor">
                     <div className="creation-chat-editor-input" style={props.variant === "empty" ? { height: promptHeight } : undefined}>
                         <CanvasResourceMentionTextarea
                             ref={props.composerFocusRef}
+                            actionsRef={studio ? editorActions : undefined}
                             value={props.prompt}
                             references={props.references}
                             mentionMenuWidth={400}
@@ -591,8 +650,9 @@ export function CreationComposer(props: ComposerProps) {
             </div>
             <footer className="creation-chat-dock">
                 <div className="creation-chat-controls">
+                    {studio && studio.modePicker}
                     {props.variant === "thread" && !workspaceTeamId ? <ModePicker mode={props.mode} onModeChange={props.onModeChange} /> : null}
-                    {referencesSupported && !props.attachments.length ? (
+                    {!studio && referencesSupported && !props.attachments.length ? (
                         <Tooltip title={addReferenceLabel}>
                             <button type="button" className="creation-chat-control" onClick={props.onOpenLibrary} disabled={interactionBusy || !canAddMoreReferences} aria-label={addReferenceLabel}>
                                 <Plus aria-hidden="true" />
@@ -600,10 +660,10 @@ export function CreationComposer(props: ComposerProps) {
                             </button>
                         </Tooltip>
                     ) : null}
-                    <VoiceRecordingButton className="creation-voice-trigger" disabled={interactionBusy} onTranscribed={(text) => props.setPrompt(props.prompt.trim() ? `${props.prompt} ${text}` : text)} />
+                    {!studio && voice}
                     {canOptimizePrompt ? (
                         <Tooltip title="用 AI 优化提示词">
-                            <button type="button" className="creation-chat-control" onClick={() => setPromptOptimizerOpen(true)} aria-label="优化提示词" aria-expanded={promptOptimizerOpen} aria-haspopup="dialog">
+                            <button type="button" className="creation-chat-control is-optimize" onClick={() => setPromptOptimizerOpen(true)} aria-label="优化提示词" aria-expanded={promptOptimizerOpen} aria-haspopup="dialog">
                                 <PenLine />
                                 <span>优化</span>
                             </button>
@@ -628,9 +688,17 @@ export function CreationComposer(props: ComposerProps) {
                             <ThinkingControl levels={props.textThinkingLevels} value={props.textThinkingRequest} resolvedLevel={props.textThinkingLevel} onChange={props.setTextThinkingLevel} disabled={interactionBusy} />
                         </>
                     ) : null}
+                    {studio && studio.canUseSkills ? (
+                        <button type="button" className="creation-chat-control studio-skills" disabled={interactionBusy} onClick={() => editorActions.current?.openReferencePicker()} aria-label={t("nav.tools.skills")}>
+                            <WandSparkles aria-hidden />
+                            <span>{t("nav.tools.skills")}</span>
+                        </button>
+                    ) : null}
                     {!embedded && clearButton}
                 </div>
                 {embedded && clearButton}
+                {studio && studio.history}
+                {studio && voice}
                 <Button
                     type="text"
                     className={`creation-submit ${showCost ? "has-cost" : ""}`}
@@ -654,7 +722,7 @@ export function CreationComposer(props: ComposerProps) {
                     ) : null}
                     <span className="creation-submit-action" aria-hidden>
                         {showWorkingSpinner ? <LoaderCircle className="size-4 animate-spin" /> : <ArrowUp className="size-4" />}
-                        <span>{showWorkingSpinner ? "生成中" : "开始创作"}</span>
+                        <span>{showWorkingSpinner ? "生成中" : submitText}</span>
                     </span>
                 </Button>
             </footer>
@@ -724,6 +792,35 @@ const creationModeItems: { mode: CreationMode; icon: ReactNode; label: string }[
 type CreationModeKey = CreationMode | "agent";
 
 const homeModeOptions: { mode: CreationModeKey; icon: ReactNode; label: string }[] = workspaceTeamId ? creationModeItems.filter((item) => item.mode === "text") : [...creationModeItems, { mode: "agent", icon: <Orbit />, label: "Agent" }];
+
+export function StudioModePicker({ active, onChange }: { active: CreationModeKey; onChange: (next: CreationModeKey) => void }) {
+    const current = homeModeOptions.find((item) => item.mode === active)!;
+    return (
+        <Dropdown
+            trigger={["click"]}
+            placement="bottomLeft"
+            classNames={{ root: "creation-mode-dropdown" }}
+            menu={{
+                selectable: true,
+                selectedKeys: [active],
+                items: homeModeOptions.map(({ mode, label, icon }) => ({
+                    key: mode,
+                    label,
+                    icon,
+                    onClick: () => {
+                        if (mode !== active) onChange(mode);
+                    },
+                })),
+            }}
+        >
+            <button type="button" aria-haspopup="menu" aria-label={`创作模式：${current.label}`} className="creation-chat-control studio-mode-picker">
+                {current.icon}
+                <span>{current.label}</span>
+                <ChevronDown aria-hidden />
+            </button>
+        </Dropdown>
+    );
+}
 
 export function CreationModeCard({
     mode,
@@ -919,7 +1016,7 @@ function GenerationSettingsMenu(props: ComposerProps) {
             classNames={{ root: "creation-control-popover", container: "creation-control-popover-surface", content: "creation-control-popover-content" }}
             content={panel}
         >
-            <button type="button" className="creation-chat-control" aria-label={`生成设置：${summary}`}>
+            <button type="button" className="creation-chat-control is-settings" aria-label={`生成设置：${summary}`}>
                 <SlidersHorizontal />
                 <span>{summary}</span>
                 <ChevronDown className={open ? "is-open" : ""} />

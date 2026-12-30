@@ -3,6 +3,8 @@
   "root": true,
   "defaultOpen": true,
   "pages": [
+    "architecture",
+    "coding-standards",
     "local-development",
     "operations-deployment",
     "canvas-agent-appearance",

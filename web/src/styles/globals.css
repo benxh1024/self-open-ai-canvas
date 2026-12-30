@@ -1682,7 +1682,7 @@
 
     .app-workspace-sidebar-scrim {
         position: absolute;
-        z-index: 30;
+        z-index: var(--z-modal);
         inset: 0;
         border: 0;
         background: rgba(0, 0, 0, 0.42);
@@ -1991,7 +1991,7 @@
 
         .app-workspace-shell .app-workspace-sidebar.is-mobile-expanded {
             position: absolute;
-            z-index: 40;
+            z-index: var(--z-modal-overlay);
             inset: 6px auto 6px 6px;
             width: min(264px, calc(100vw - 58px)) !important;
             border: 1px solid color-mix(in srgb, var(--foreground) 7%, transparent);
@@ -2050,6 +2050,13 @@
         --canvas-inset-x: 12px;
         --canvas-inset-y: 12px;
         --canvas-dock-popover-offset: 46px;
+    }
+
+    .app-user-workspace.app-spatial-workspace .canvas-main-with-workspace {
+        --canvas-topbar-h: 48px;
+        --canvas-topbar-offset: 48px;
+        --canvas-workspace-base: var(--background);
+        --canvas-workspace-outline: var(--border);
     }
 
     /* 画布编辑器和管理后台不继承用户端的圆角卡片外壳。 */
@@ -2256,6 +2263,19 @@
         box-shadow: var(--dock-shadow);
     }
 
+    @media (min-width: 768px) {
+        .canvas-main-with-workspace .canvas-topbar {
+            color: var(--dock-command-active-text);
+        }
+
+        .canvas-main-with-workspace .canvas-topbar > .canvas-topbar-cluster {
+            backdrop-filter: none;
+            background: transparent;
+            border: 0;
+            box-shadow: none;
+        }
+    }
+
     /* 顶部操作区复用底部 FloatingDock 的命令状态，保持两组浮层在不同主题下有同一套反馈。 */
     .canvas-topbar-action {
         border-color: transparent;
@@ -2267,11 +2287,8 @@
             opacity var(--motion-instant) ease-out;
     }
 
-    .canvas-topbar-action:hover:not(:disabled) {
-        background: var(--dock-command-hover) !important;
-    }
-
-    .canvas-topbar-action:hover:not(:disabled) .app-workspace-credit-gift {
+    .canvas-topbar-action:not(.canvas-topbar-share):hover:not(:disabled) {
+        background: var(--dock-command-hover);
     }
 
     .canvas-topbar-project-cluster {
@@ -2550,24 +2567,17 @@
         overflow: hidden;
     }
 
+    /* 顶栏、导航和路由内容共用主工作区的壁纸。 */
     .app-workspace-topbar {
         position: relative;
         z-index: var(--z-toolbar);
         height: var(--workspace-topbar-height, 56px);
         border: 0;
-        border-bottom: 1px solid var(--workspace-border);
         border-radius: 0;
-        background: color-mix(in srgb, var(--workspace-content) 94%, transparent);
+        background: transparent;
         box-shadow: none;
         backdrop-filter: none;
         -webkit-backdrop-filter: none;
-    }
-
-    .app-workspace-topbar.has-extension {
-        border-bottom: 1px solid var(--workspace-border);
-        background: color-mix(in srgb, var(--workspace-nav) 92%, transparent);
-        backdrop-filter: blur(22px) saturate(120%);
-        -webkit-backdrop-filter: blur(22px) saturate(120%);
     }
 
     /* 顶栏图标按钮：与次要按钮同高（34px）的纯图标文字按钮，悬停才出现底色（docs/ui-design-system.md §3.0）。 */
@@ -5948,7 +5958,9 @@
     }
 
     .studio-band .app-page-header {
+        position: relative;
         background: transparent;
+        backdrop-filter: none;
         border-bottom: 0;
         padding-inline: 0;
     }
@@ -11742,10 +11754,6 @@
         box-shadow: inset 0 0 0 var(--stroke-1) var(--control-focus-ring);
     }
 
-    .node-element[data-node-kind="image"]:not([data-thumbnail]) {
-        --node-radius: clamp(var(--r-lg), calc(var(--r-md) * var(--canvas-live-inverse-scale, 1)), calc(var(--r-lg) * 2));
-    }
-
     .canvas-node-badges {
         --badge-scale: 1;
         --badge-inset: calc(var(--space-2) * var(--badge-scale));
@@ -11756,7 +11764,7 @@
     }
 
     .node-element[data-node-kind="image"] .canvas-node-badges:not([data-compact]) {
-        --badge-scale: clamp(1, var(--canvas-live-inverse-scale, 1), 2.5);
+        --badge-scale: clamp(0.125, var(--canvas-live-inverse-scale, 1), 2.5);
         transform: scale(var(--badge-scale));
     }
 
@@ -11779,20 +11787,12 @@
         transform-origin: center;
         outline: var(--node-ring-width) solid transparent;
         outline-offset: var(--node-ring-width);
-        transition:
-            transform var(--motion-dur-slow-calc) var(--motion-ease-out),
-            outline-color var(--motion-dur-fast-calc) var(--motion-ease-out);
-    }
-
-    @media (hover: hover) {
-        .node-element:hover > .canvas-node-shell:is([data-node-state="idle"], [data-node-state="related"]) {
-            outline-color: color-mix(in srgb, var(--node-focus) 32%, transparent);
-        }
+        transition: transform var(--motion-dur-slow-calc) var(--motion-ease-out);
     }
 
     .canvas-node-shell:is([data-node-state="selected"], [data-node-state="focus"], [data-node-state="target"]) {
-        outline-width: calc(2 * var(--node-ring-width));
-        outline-offset: calc(2 * var(--node-ring-width));
+        outline-width: var(--node-ring-width);
+        outline-offset: 0;
         outline-color: var(--node-focus);
     }
 
@@ -11803,7 +11803,8 @@
         will-change: transform;
     }
 
-    .canvas-node-shell::after {
+    /* 远景节点没有倾斜交互，不为每个缩略图创建高光层。 */
+    .canvas-interactive-shell::after {
         content: "";
         position: absolute;
         inset: 0;
@@ -11862,12 +11863,25 @@
         position: relative;
         container-type: inline-size;
         overflow: hidden;
-        border: var(--stroke-1) solid var(--canvas-composer-edge);
         border-radius: var(--canvas-composer-radius);
-        background: color-mix(in srgb, var(--canvas-composer-surface) 94%, var(--cn-text));
+        background: var(--canvas-composer-panel-bg, color-mix(in srgb, var(--canvas-composer-surface) 94%, var(--cn-text)));
         color: var(--cn-text);
         box-shadow: var(--canvas-composer-shadow);
         padding: var(--space-3) var(--space-4);
+    }
+
+    .canvas-node-composer:not([data-composer-mode="image"]) {
+        border: var(--stroke-1) solid var(--canvas-composer-edge);
+    }
+
+    /* 放大编辑器挂在工作区外，和节点面板共用浮层主题。 */
+    [data-composer-mode="image"] {
+        --canvas-composer-surface: var(--popover);
+        --canvas-composer-panel-bg: var(--canvas-composer-surface);
+        --canvas-composer-shadow: var(--panel-shadow);
+        --canvas-composer-footer-hover: var(--canvas-composer-control-hover);
+        --cn-text: var(--text-primary);
+        --cn-muted: var(--text-secondary);
     }
 
     /* 摄像机控制覆盖在提示词编辑区上方，不参与编辑区的尺寸计算。 */
@@ -12968,12 +12982,20 @@
         flex: none;
     }
 
-    .canvas-node-composer-header-tools:not(:empty) + .canvas-node-composer-window-tools::before {
+    :where([data-composer-mode]:not([data-composer-mode="image"])) .canvas-node-composer-header-tools:not(:empty) + .canvas-node-composer-window-tools::before {
         content: "";
         width: var(--stroke-1);
         height: var(--space-4);
         margin-inline-end: var(--space-2);
         background: var(--canvas-composer-edge);
+    }
+
+    [data-composer-mode="image"] :is(.canvas-node-composer-header-tools, .canvas-node-composer-window-tools, .canvas-node-composer-send-tools) {
+        color: var(--cn-muted);
+    }
+
+    [data-composer-mode="image"] :is(.canvas-node-composer-header-action, .canvas-node-composer-mode-icon, .canvas-node-reference-add) > svg {
+        stroke-width: 1.75;
     }
 
     .canvas-node-composer-mode {
@@ -13235,6 +13257,16 @@
         background: transparent;
     }
 
+    [data-composer-mode="image"] .canvas-node-composer-editor [data-placeholder]::after,
+    [data-composer-mode="image"] .canvas-node-composer-editor textarea::placeholder {
+        color: var(--cn-muted);
+        opacity: 1;
+    }
+
+    [data-composer-mode="image"] [data-placeholder]:has(.canvas-resource-inline-mention)::after {
+        margin-inline-start: var(--space-1);
+    }
+
     .canvas-node-composer-camera-panel {
         position: absolute;
         right: var(--space-3);
@@ -13297,6 +13329,11 @@
         padding-bottom: var(--space-2);
     }
 
+    [data-composer-mode="image"] .canvas-node-composer-references {
+        color: var(--cn-muted);
+        font-size: var(--fs-label);
+    }
+
     .canvas-node-composer-references-track {
         display: flex;
         min-width: 0;
@@ -13324,13 +13361,14 @@
     .canvas-node-reference-add {
         height: var(--canvas-reference-chip-size);
         background: var(--canvas-composer-control-surface);
-    }
-
-    .canvas-node-reference-add {
         display: grid;
         place-items: center;
         color: color-mix(in srgb, var(--cn-text) 65%, transparent);
         transition: background-color var(--motion-instant) ease-out;
+    }
+
+    [data-composer-mode="image"] :is(.canvas-node-reference-chip, .canvas-node-reference-add, .canvas-node-reference-preview) {
+        border-radius: var(--r-lg);
     }
 
     .canvas-node-reference-add > svg {
@@ -13431,6 +13469,10 @@
         pointer-events: none;
     }
 
+    [data-composer-mode="image"] .canvas-node-reference-order {
+        border-radius: var(--r-full);
+    }
+
     .canvas-node-reference-preview {
         position: relative;
         display: block;
@@ -13448,6 +13490,11 @@
     .canvas-node-reference-preview:focus-visible {
         outline: var(--stroke-2) solid var(--control-focus-ring);
         outline-offset: var(--stroke-1);
+    }
+
+    /* 覆盖 Ant Design 的全局按钮重置，让缩略图沿预览按钮的圆角裁切。 */
+    [data-composer-mode="image"] .canvas-node-reference-preview {
+        overflow: hidden !important;
     }
 
     .canvas-node-reference-preview-hint {
@@ -13593,6 +13640,10 @@
         padding-top: var(--space-1);
     }
 
+    [data-composer-mode="image"] .canvas-node-composer-footer {
+        padding-top: var(--space-2);
+    }
+
     .canvas-node-composer-model {
         min-width: 0;
         max-width: min(220px, 100%);
@@ -13605,6 +13656,11 @@
         color: var(--cn-text);
         font-size: var(--fs-body);
         padding-inline: var(--space-1) var(--space-2);
+    }
+
+    [data-composer-mode="image"] .canvas-node-composer-footer .canvas-node-composer-model-trigger {
+        background: transparent !important;
+        color: var(--cn-text) !important;
     }
 
     .canvas-node-composer-output-tools {
@@ -13636,7 +13692,7 @@
     }
 
     .canvas-node-composer-footer :is(.canvas-node-composer-settings-trigger.ant-btn, .canvas-node-composer-camera-tools-trigger, .canvas-node-composer-model-trigger):is(:hover, :focus-visible, [aria-expanded="true"], [aria-pressed="true"]) {
-        background: transparent !important;
+        background: var(--canvas-composer-footer-hover, transparent) !important;
         color: var(--cn-text) !important;
     }
 
@@ -13733,7 +13789,7 @@
             width: var(--space-7);
             padding-inline: 0;
         }
-        .canvas-node-composer-header:has(.canvas-video-reference-switch) .canvas-preset-picker-trigger > span {
+        .canvas-node-composer-header:has(.canvas-video-reference-switch) .canvas-preset-picker-trigger > .canvas-preset-picker-label {
             display: none;
         }
     }
@@ -13889,6 +13945,14 @@
         transform: translateY(-0.08em);
     }
 
+    [data-composer-mode="image"] .canvas-resource-inline-mention {
+        gap: var(--space-1);
+        border-radius: var(--r-md);
+        padding-inline: calc(var(--space-1) + var(--space-half));
+        font-size: 0.875em;
+        font-weight: 400;
+    }
+
     .canvas-resource-inline-skill-icon {
         display: inline-grid;
         width: var(--canvas-mention-chip-preview-size);
@@ -13933,6 +13997,12 @@
         border: 1px solid color-mix(in srgb, var(--canvas-skill-mention-color, var(--workspace-accent)) 68%, transparent);
         background: transparent;
         color: var(--canvas-skill-mention-color, var(--workspace-accent));
+    }
+
+    [data-composer-mode="image"] .canvas-resource-inline-mention.is-skill {
+        border: 0;
+        background: color-mix(in srgb, var(--canvas-skill-mention-color) 10%, transparent);
+        color: color-mix(in srgb, var(--canvas-skill-mention-color) 32%, var(--cn-text));
     }
 
     .canvas-resource-inline-preview {
@@ -14472,14 +14542,14 @@
         margin-top: auto;
     }
 
-    [data-canvas-viewport-interacting="true"] .canvas-node-shell,
+    [data-canvas-viewport-interacting="true"] .canvas-interactive-shell,
     [data-canvas-viewport-interacting="true"] .canvas-frame-shell,
     [data-canvas-viewport-interacting="true"] .aceternity-comet-card {
         transition: none !important;
     }
 
     /* 平移时优先保证世界层合成，暂时关闭每个媒体卡片的滤镜和阴影绘制。 */
-    [data-canvas-viewport-interacting="true"] :where(.canvas-node-shell, .canvas-frame-shell, .canvas-folder-preview, .canvas-folder-front, .aceternity-comet-card) {
+    [data-canvas-viewport-interacting="true"] :where(.canvas-interactive-shell, .canvas-frame-shell, .canvas-folder-preview, .canvas-folder-front, .aceternity-comet-card) {
         box-shadow: none !important;
         filter: none !important;
         backdrop-filter: none !important;
@@ -14507,6 +14577,104 @@
         opacity: 0.72;
     }
 
+    /* 拖拽变暗：拖节点/拖连线/框选时，非操作对象盖一层半透明主题色变暗（保留颜色），松手恢复。
+       遮罩是节点自身的伪元素（跟随节点堆叠层级），不拦截指针。颜色跟随主题变量：
+       浅色用前景色低透明（盖白等效原灰罩），暗色在下方改用背景色（近黑）真压暗。 */
+    :where(.node-element:not([data-canvas-reference-state]), .canvas-frame-node:not(.canvas-folder-node), .canvas-folder-node .canvas-folder-front)::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: var(--node-z-overlay);
+        border-radius: var(--node-radius);
+        background: color-mix(in srgb, var(--foreground) 18%, transparent);
+        opacity: var(--canvas-node-dim-opacity, 0);
+        pointer-events: none;
+        transition: opacity 120ms ease;
+    }
+
+    :where(.node-element, .canvas-frame-node)[data-canvas-dimmed="true"] {
+        --canvas-node-dim-opacity: 1;
+    }
+
+    :where(.node-element, .canvas-frame-node)[data-canvas-dimmed="true"] .canvas-node-external-header {
+        opacity: 0.65;
+    }
+
+    /* 拖节点未越过阈值（只是按下）时不变暗；标记由拖拽控制器写在画布容器上，
+       避免为灰罩在拖动中增加 React 提交。拖连线/框选不带此标记，照常变暗。 */
+    [data-canvas-dim-dragging="true"]:not([data-canvas-dim-drag-moved="true"]) :where(.node-element, .canvas-frame-node)[data-canvas-dimmed="true"] {
+        --canvas-node-dim-opacity: 0;
+    }
+
+    [data-canvas-dim-dragging="true"]:not([data-canvas-dim-drag-moved="true"]) :where(.node-element, .canvas-frame-node)[data-canvas-dimmed="true"] .canvas-node-external-header {
+        opacity: 1;
+    }
+
+    .canvas-node-external-header {
+        transition: opacity var(--motion-dur-fast-calc) var(--motion-ease-out);
+    }
+
+    /* 框选进行中以实时预览标记为准：刚框进来的恢复正常，刚移出的变暗。 */
+    :where(.node-element, .canvas-frame-node)[data-canvas-selection-preview="include"] {
+        --canvas-node-dim-opacity: 0;
+    }
+
+    :where(.node-element, .canvas-frame-node)[data-canvas-selection-preview="include"] .canvas-node-external-header {
+        opacity: 1;
+    }
+
+    :where(.node-element, .canvas-frame-node)[data-canvas-selection-preview="remove"] {
+        --canvas-node-dim-opacity: 1;
+    }
+
+    /* 空白节点常驻一圈很细很淡的描边，勾出轮廓即可，不抢眼；
+       选中框是 shell 的 outline（在描边外侧），两者共存不冲突。 */
+    .node-element[data-canvas-blank="true"]::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: var(--node-z-overlay);
+        border: 1px solid color-mix(in srgb, var(--foreground) 30%, transparent);
+        border-radius: var(--node-radius);
+        pointer-events: none;
+    }
+
+    /* 拖参考图排序时，参考架内其他参考图同样变暗（节点层面不变暗）。 */
+    .canvas-node-reference-chip::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: 4;
+        border-radius: inherit;
+        background: color-mix(in srgb, var(--foreground) 18%, transparent);
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 120ms ease;
+    }
+
+    .canvas-node-reference-chip[data-dimmed="true"]::after {
+        opacity: 1;
+    }
+
+    /* 浅色下空白与文本节点是白底，前景色罩单独减半调淡，避免成整块灰；暗色仍走下面背景色罩。 */
+    :root:not(.dark) .node-element:not([data-canvas-reference-state]):is([data-canvas-blank="true"], [data-node-kind="text"])::after {
+        background: color-mix(in srgb, var(--foreground) 9%, transparent);
+    }
+
+    /* 暗色主题下前景色是浅色、盖上去反而提亮，改用背景色（近黑）真压暗。 */
+    .dark :where(.node-element:not([data-canvas-reference-state]), .canvas-frame-node:not(.canvas-folder-node), .canvas-folder-node .canvas-folder-front)::after,
+    .dark .canvas-node-reference-chip::after {
+        background: color-mix(in srgb, var(--background) 45%, transparent);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        :where(.node-element:not([data-canvas-reference-state]), .canvas-frame-node:not(.canvas-folder-node), .canvas-folder-node .canvas-folder-front)::after,
+        .canvas-node-reference-chip::after,
+        .canvas-node-external-header {
+            transition: none;
+        }
+    }
+
     [data-canvas-pan-state="grab"] [data-node-id] {
         cursor: grab !important;
     }
@@ -14522,19 +14690,21 @@
         transform-origin: 0 0;
     }
 
-    [data-canvas-viewport-interacting="true"] .canvas-world-layer {
+    [data-canvas-viewport-interacting="true"] .canvas-world-layer,
+    [data-canvas-viewport-interacting="true"] [data-canvas-grid-spacing="adaptive"] {
         will-change: transform;
     }
 
-    [data-canvas-viewport-interacting="true"] :where(.canvas-connection-comet, .canvas-connection-draft) {
-        animation: none !important;
+    [data-canvas-viewport-interacting="true"] .canvas-connection-comet {
+        visibility: hidden;
+        animation-play-state: paused;
     }
 
     [data-canvas-viewport-interacting="true"] :where(.canvas-node-toolbar, [data-canvas-node-panel]) {
         will-change: transform;
     }
 
-    [data-canvas-viewport-interacting="true"] :where(.canvas-node-toolbar, .canvas-node-toolbar-dock, [data-canvas-node-panel], [data-canvas-node-panel] .canvas-floating-panel, [data-canvas-node-panel] .canvas-node-panel-placement-change) {
+    [data-canvas-viewport-interacting="true"] :where(.canvas-node-toolbar, [data-canvas-node-panel], [data-canvas-node-panel] .canvas-floating-panel, [data-canvas-node-panel] .canvas-node-panel-placement-change) {
         animation-play-state: paused !important;
         filter: none !important;
         backdrop-filter: none !important;
@@ -14544,8 +14714,7 @@
        生成中显示媒体类型和阶段进度，失败时按下一步动作分类。
        颜色取画布主题（组件内联 --canvas-gen-*），强调色取 --status-loading，跟随皮肤。 */
     .canvas-gen-state {
-        /* 按屏幕尺寸收起信息，缩放手势期间沿用已提交倍率，避免逐帧重新排版。 */
-        --canvas-gen-scale: clamp(1, var(--canvas-live-inverse-scale, 1), 2.5);
+        /* 用节点尺寸决定内容密度，缩放只由世界层合成，容器查询不随视口倍率变化。 */
         --canvas-gen-accent: var(--status-loading);
         --canvas-gen-tone: var(--canvas-gen-accent);
         --gen-steps-ink: var(--canvas-gen-ink);
@@ -14558,9 +14727,8 @@
         z-index: 0;
         isolation: isolate;
         display: flex;
-        width: calc(100% / var(--canvas-gen-scale));
-        height: calc(100% / var(--canvas-gen-scale));
-        transform: scale(var(--canvas-gen-scale));
+        width: 100%;
+        height: 100%;
         min-height: 0;
         flex-direction: column;
         align-items: center;
@@ -14994,7 +15162,7 @@
 
     /* 新作品出现：只在本次会话里亲眼看到“生成中 → 完成”的节点上播放一次（canvas-node.tsx useGenerationReveal）。
        图片等真正解码可见（data-canvas-image-ready）才开始，避免动画在图片加载前就已播完。 */
-    .canvas-node-shell[data-generation-reveal="true"] img:not([data-canvas-image-ready="false"]) {
+    .canvas-node-shell[data-generation-reveal="true"] .canvas-node-media-surface img:not([data-canvas-image-ready="false"]) {
         animation: canvas-media-reveal 680ms var(--motion-ease-out) both;
     }
     .canvas-image-reveal-sweep {
@@ -15108,7 +15276,7 @@
             opacity: 0.45;
             transform: none;
         }
-        .canvas-node-shell[data-generation-reveal="true"] img:not([data-canvas-image-ready="false"]) {
+        .canvas-node-shell[data-generation-reveal="true"] .canvas-node-media-surface img:not([data-canvas-image-ready="false"]) {
             animation-name: canvas-media-fade;
         }
     }
@@ -15117,7 +15285,7 @@
     .no-motion .generation-phase-steps-fill,
     .no-motion .canvas-node-status-chip,
     .no-motion .canvas-node-status-chip-dot,
-    .no-motion .canvas-node-shell[data-generation-reveal="true"] img {
+    .no-motion .canvas-node-shell[data-generation-reveal="true"] .canvas-node-media-surface img {
         animation: none;
     }
     .no-motion .canvas-node-shell[data-generation-reveal="true"] .canvas-image-reveal-sweep {
@@ -15150,15 +15318,6 @@
         animation: canvas-task-progress-shimmer 1.4s linear infinite;
     }
 
-    /* 聚焦与拖线共用水滴电流；各层同速前进，保持圆头和渐细拖尾对齐。 */
-    .canvas-connection-comet {
-        animation: canvas-connection-comet 1.5s var(--motion-ease-linear) infinite;
-    }
-
-    .canvas-connection-draft {
-        animation: canvas-connection-flow 0.9s var(--motion-ease-linear) infinite;
-    }
-
     @keyframes canvas-panel-in {
         from {
             opacity: 0;
@@ -15184,22 +15343,6 @@
 
     .canvas-node-panel-placement-change {
         animation: canvas-node-panel-placement-blur 180ms var(--motion-ease-out) both;
-    }
-
-    @keyframes canvas-connection-flow {
-        to {
-            stroke-dashoffset: -44;
-        }
-    }
-
-    /* 归一化路径长度为 300；位移恰好一个光束周期，首尾无缝衔接。 */
-    @keyframes canvas-connection-comet {
-        from {
-            stroke-dashoffset: var(--canvas-beam-offset);
-        }
-        to {
-            stroke-dashoffset: calc(var(--canvas-beam-offset) - 100px);
-        }
     }
 
     .canvas-node-info-modal .ant-modal-header {
@@ -15487,11 +15630,6 @@
         transform: none !important;
         transition-duration: 0.01ms !important;
     }
-
-    .canvas-connection-comet,
-    .canvas-connection-draft {
-        animation: none;
-    }
 }
 
 /* 章节编辑区用清晰边界区分工具栏与正文，同时保留连续写作空间。 */
@@ -15607,7 +15745,7 @@
     }
 }
 
-html[data-theme-switching="true"] :where(.canvas-node-shell, .aceternity-comet-card, .aceternity-floating-panel, .canvas-connection-comet, .canvas-connection-draft) {
+html[data-theme-switching="true"] :where(.canvas-node-shell, .aceternity-comet-card, .aceternity-floating-panel) {
     animation: none !important;
     transition: none !important;
 }
@@ -16704,13 +16842,7 @@ html:not(.dark) .creation-duration-menu strong {
     background: rgba(255, 255, 255, 0.1);
     color: #ffffff;
 }
-.app-workspace-shell.is-creation-workspace,
-.app-workspace-shell.is-creation-workspace .app-workspace-stage {
-    background: var(--workspace-page) !important;
-}
-
-html:not(.dark) .app-workspace-shell.is-creation-workspace,
-html:not(.dark) .app-workspace-shell.is-creation-workspace .app-workspace-stage {
+.app-workspace-shell.is-creation-workspace {
     background: var(--workspace-page) !important;
 }
 
@@ -24252,8 +24384,6 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
     justify-content: flex-end;
     gap: 12px;
     padding: 0 20px;
-    border-bottom: 1px solid rgba(0, 0, 0, 0.055);
-    background: #ffffff;
 }
 
 .app-user-workspace .app-workspace-topbar-breadcrumb {
@@ -24613,7 +24743,7 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
 .app-user-workspace .app-workspace-sidebar-storage-total {
     flex: none;
     overflow: hidden;
-    color: color-mix(in srgb, var(--user-ink, var(--foreground)) 46%, transparent);
+    color: var(--user-ink-soft);
     font-size: var(--fs-tiny);
     font-variant-numeric: tabular-nums;
     text-overflow: ellipsis;
@@ -24828,7 +24958,7 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
 }
 
 .app-user-workspace .app-workspace-sidebar-profile-copy span {
-    color: rgba(0, 0, 0, 0.42);
+    color: var(--user-ink-soft);
     font-size: 11px;
 }
 
@@ -25209,7 +25339,7 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
     .app-user-workspace .app-workspace-sidebar {
         position: absolute;
         inset: 0 auto 0 0;
-        z-index: 40;
+        z-index: var(--z-modal-overlay);
         visibility: hidden;
         width: min(260px, calc(100vw - 48px)) !important;
         transform: translateX(-100%);
@@ -25253,7 +25383,6 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
 .dark .app-user-workspace .app-workspace-sidebar-nav {
     background: #1b1b1d;
 }
-.dark .app-user-workspace .app-workspace-topbar,
 .dark .app-user-workspace .creation-home,
 .dark .app-user-workspace .creation-composer,
 .dark .app-user-workspace .creation-empty-suggest .creation-hero-prompt,
@@ -25266,7 +25395,6 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
 .dark .app-user-workspace .app-workspace-sidebar-profile {
     color: #f5f5f5;
 }
-.dark .app-user-workspace .app-workspace-sidebar-profile-copy span,
 .dark .app-user-workspace .app-workspace-sidebar-profile-summary span:not(.app-workspace-sidebar-profile-avatar) {
     color: rgba(255, 255, 255, 0.46);
 }
@@ -25300,9 +25428,6 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
 
 .dark .app-user-workspace .app-workspace-sidebar-collapse-button svg {
     color: currentColor !important;
-}
-.dark .app-user-workspace .app-workspace-topbar {
-    border-bottom-color: rgba(255, 255, 255, 0.08);
 }
 .dark .app-user-workspace .creation-empty-workspace > .creation-mode-capsule {
     background: #232326;
@@ -25531,6 +25656,8 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
 
 /* 顶栏积分中心：真实余额、充值、兑换与流水集中在一个消费型弹窗中。 */
 .workspace-wallet-modal .ant-modal-container {
+    position: relative;
+    isolation: isolate;
     display: flex;
     flex-direction: column;
     overflow: hidden;
@@ -25552,27 +25679,28 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
     display: flex;
     flex-direction: column;
     position: relative;
+    z-index: 1;
     isolation: isolate;
-    overflow: hidden;
-    height: min(88vh, 820px);
-    min-height: min(590px, 88vh);
+    overflow: auto;
+    overscroll-behavior: contain;
+    height: min(88dvh, 720px);
     color: var(--user-ink);
 }
 
-/* 流光背景：两层多色光斑朝相反方向漂移，叠加后颜色持续流动；只动 transform。
-   底层挂在 .ant-modal-container::before，上层挂在 shell::before，遮罩在 shell::after。 */
-.workspace-wallet-modal .ant-modal-container {
-    position: relative;
-    isolation: isolate;
+@media (min-width: 721px) {
+    .workspace-wallet-shell[data-compact] {
+        height: min(88dvh, 568px);
+    }
 }
 
+/* 只有裁剪层承载流光动画，避免在窄屏下撑大可滚动的弹窗内容。 */
 .workspace-wallet-modal .ant-modal-container::before,
 .workspace-wallet-shell::before {
     position: absolute;
     inset: -35%;
     pointer-events: none;
     content: "";
-    will-change: transform;
+    opacity: 0.35;
 }
 
 .workspace-wallet-modal .ant-modal-container::before {
@@ -25584,10 +25712,10 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
 
 .workspace-wallet-shell::before {
     z-index: -1;
+    inset: 0;
     background: radial-gradient(20% 24% at 75% 20%, rgba(168, 85, 247, 0.42), transparent 70%), radial-gradient(18% 22% at 30% 70%, rgba(34, 211, 238, 0.36), transparent 70%), radial-gradient(18% 20% at 82% 78%, rgba(251, 191, 36, 0.28), transparent 70%);
-    filter: blur(64px);
-    mix-blend-mode: screen;
-    animation: workspace-wallet-aurora-b 19s ease-in-out infinite alternate;
+    background-position: center;
+    background-size: 170%;
 }
 
 /* 遮罩只压住下半部分，保证商品文字可读；上半部分保留流光。 */
@@ -25598,10 +25726,6 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
     background: linear-gradient(180deg, transparent 0%, transparent 34%, color-mix(in srgb, var(--user-page-bg) 42%, transparent) 62%, color-mix(in srgb, var(--user-page-bg) 62%, transparent) 100%);
     pointer-events: none;
     content: "";
-}
-
-.workspace-wallet-shell {
-    z-index: 1;
 }
 
 @keyframes workspace-wallet-aurora-a {
@@ -25616,42 +25740,31 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
     }
 }
 
-@keyframes workspace-wallet-aurora-b {
-    0% {
-        transform: translate3d(10%, 8%, 0) rotate(0deg) scale(1.08);
-    }
-    50% {
-        transform: translate3d(-8%, -4%, 0) rotate(-30deg) scale(1);
-    }
-    100% {
-        transform: translate3d(-12%, 8%, 0) rotate(-55deg) scale(1.14);
-    }
-}
-
 /* 系统开启“减少动态效果”时保持静止的配色。 */
 @media (prefers-reduced-motion: reduce) {
-    .workspace-wallet-modal .ant-modal-container::before,
-    .workspace-wallet-shell::before {
+    .workspace-wallet-modal .ant-modal-container::before {
         animation: none;
     }
 }
 
 .workspace-wallet-header {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
     flex-shrink: 0;
     align-items: center;
-    justify-content: space-between;
-    gap: 24px;
+    gap: var(--space-3) var(--space-6);
     padding: 20px 56px 12px 24px;
     background: transparent;
+    overflow-wrap: anywhere;
 }
 
 .workspace-wallet-header h2 {
-    margin: 4px 0 2px;
+    margin: var(--space-1) 0;
     color: var(--user-ink);
-    font-size: 16px;
+    font-size: var(--fs-heading);
     font-weight: 600;
-    letter-spacing: -0.035em;
+    letter-spacing: var(--ls-title);
+    line-height: var(--lh-heading);
 }
 
 .workspace-wallet-header p {
@@ -25673,16 +25786,22 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
 .workspace-wallet-kicker svg {
     width: 15px;
     height: 15px;
+    flex-shrink: 0;
 }
 
 .workspace-wallet-balance {
     display: grid;
-    min-width: 156px;
-    gap: 2px;
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: center;
+    gap: var(--space-1);
     border: 0;
-    border-radius: 12px;
+    border-radius: var(--radius-xl);
     background: var(--user-surface-muted);
-    padding: 8px 16px;
+    padding: var(--space-3) var(--space-4);
+    text-align: left;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
     box-shadow: none;
 }
 
@@ -25694,18 +25813,69 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
 
 .workspace-wallet-balance strong {
     color: var(--user-ink);
-    font-size: 16px;
+    font-size: var(--fs-heading);
     font-weight: 600;
-    letter-spacing: -0.04em;
+    letter-spacing: var(--ls-title);
+    line-height: var(--lh-heading);
+}
+
+.workspace-wallet-balance-label {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+}
+
+.workspace-wallet-balance-label svg {
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+}
+
+.workspace-wallet-balance-label svg:last-child {
+    margin-inline-start: auto;
+    transition: transform var(--motion-dur-base-calc) var(--motion-ease-out);
+}
+
+.workspace-wallet-balance[aria-expanded="true"] .workspace-wallet-balance-label svg {
+    transform: rotate(180deg);
+}
+
+.workspace-wallet-header .workspace-wallet-load-error,
+.workspace-wallet-credit-details {
+    grid-column: 1 / -1;
+    padding: var(--space-3) var(--space-4);
+    border-radius: var(--radius-xl);
+    font-size: var(--fs-caption);
+    background: var(--user-surface-muted);
+    color: var(--user-ink-muted);
+}
+
+.workspace-wallet-header .workspace-wallet-load-error {
+    color: var(--status-error);
+}
+
+.workspace-wallet-credit-details ul {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 176px), 1fr));
+    gap: var(--space-1) var(--space-3);
+    margin: var(--space-2) 0 0;
+    padding: 0;
+    list-style: none;
+    font-variant-numeric: tabular-nums;
+}
+
+.workspace-wallet-credit-details b {
+    color: var(--user-ink);
+    font-weight: 600;
 }
 
 /* 一级标签：分段控件。浅色底轨 + 明显提亮的选中块，图标用强调色；悬停只轻微提示。 */
 .workspace-wallet-tabs {
     display: inline-flex;
+    flex-wrap: wrap;
     flex-shrink: 0;
     align-self: flex-start;
     max-width: calc(100% - 48px);
-    overflow-x: auto;
     gap: 2px;
     margin: 0 24px;
     border-radius: 12px;
@@ -25758,10 +25928,18 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
     color: var(--user-accent);
 }
 
+.workspace-wallet-panel {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: min(320px, 72dvh);
+}
+
 .workspace-wallet-content {
     display: grid;
     flex: 1;
     min-height: 0;
+    min-width: 0;
     gap: 16px;
     overflow: auto;
     margin: 12px 24px 20px;
@@ -25780,6 +25958,18 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
     display: flex;
     flex-direction: column;
     overflow: hidden;
+}
+
+.workspace-wallet-content.is-redeem {
+    align-items: center;
+    justify-items: center;
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.workspace-wallet-section.is-redeem {
+    width: min(100%, 560px);
+    min-width: 0;
+    border: 0;
 }
 
 .workspace-wallet-history-scroll {
@@ -26186,20 +26376,31 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
         grid-template-columns: 1fr;
     }
     .workspace-wallet-header {
-        align-items: stretch;
-        flex-direction: column;
-        padding: 24px 24px 20px;
+        grid-template-columns: minmax(0, 1fr);
+        padding: var(--space-4);
+    }
+    .workspace-wallet-header > :first-child {
+        padding-inline-end: var(--space-8);
     }
     .workspace-wallet-balance {
-        min-width: 0;
+        padding: var(--space-3);
+    }
+    .workspace-wallet-tabs button {
+        flex: 1 0 auto;
+        justify-content: center;
+        padding: 0 var(--space-2);
+    }
+    .workspace-wallet-section,
+    .workspace-wallet-content.is-history {
+        padding: var(--space-3);
     }
     .workspace-wallet-tabs {
         margin: 0 16px;
         max-width: calc(100% - 32px);
-        overflow-x: auto;
+        align-self: stretch;
     }
     .workspace-wallet-content {
-        margin: 16px 16px 16px;
+        margin: var(--space-4);
         padding: 0;
     }
     .workspace-wallet-products {
@@ -27031,7 +27232,7 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
 .app-user-workspace .app-workspace-sidebar {
     width: var(--workspace-reference-sidebar) !important;
     flex-basis: var(--workspace-reference-sidebar) !important;
-    background: var(--user-page-bg) !important;
+    background: var(--user-page-bg);
     border-right: 0 !important;
     transition: none;
 }
@@ -27093,8 +27294,6 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
     flex: none;
     overflow: visible;
     padding-inline: 20px !important;
-    border-bottom: var(--stroke-1) solid var(--user-border) !important;
-    background: var(--user-page-bg) !important;
     color: var(--user-ink) !important;
 }
 .app-user-workspace .app-workspace-topbar-breadcrumb {
@@ -28259,16 +28458,12 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
 .app-user-workspace .library-page .product-collection-card,
 .app-user-workspace .library-page .drama-card {
     border: 0 !important;
-    box-shadow: 0 8px 24px color-mix(in srgb, var(--foreground) 4%, transparent);
+    box-shadow: none;
+    transition: background-color var(--user-motion);
 }
 
-.app-user-workspace .library-page .app-table-surface:hover,
-.app-user-workspace .library-page .team-space-card:hover,
-.app-user-workspace .library-page .skill-tile:hover,
-.app-user-workspace .library-page .product-collection-card:hover,
-.app-user-workspace .library-page .drama-card:hover {
-    box-shadow: 0 14px 32px color-mix(in srgb, var(--foreground) 9%, transparent);
-    transform: translateY(-1px);
+.app-user-workspace .library-page :is(.team-space-card, .skill-tile, .product-collection-card, .drama-card):is(:hover, :focus-within) {
+    background-color: var(--workspace-panel-hover-bg);
 }
 
 .app-user-workspace .library-page [aria-busy="true"] {
