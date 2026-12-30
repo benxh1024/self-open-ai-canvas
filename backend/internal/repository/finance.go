@@ -41,14 +41,30 @@ func (r *Repository) GrantCreditsOnce(userID string, entryType model.CreditLedge
 		if created.RowsAffected == 0 {
 			return tx.First(&account, "user_id = ?", userID).Error
 		}
-		granted = true
-		if err := tx.Model(&model.CreditAccount{}).Where("user_id = ?", userID).Updates(map[string]any{
+		if amount > maxPaymentCreditBalance {
+			return ErrPaymentCreditOverflow
+		}
+		updated := tx.Model(&model.CreditAccount{}).Where("user_id = ?", userID)
+		if amount > 0 {
+			updated = updated.Where("available_microcredits <= ?", maxPaymentCreditBalance-amount)
+		}
+		sourceColumn := generalAvailableColumn(creditSourceForLedgerType(entryType))
+		result := updated.Updates(map[string]any{
 			"available_microcredits": gorm.Expr("available_microcredits + ?", amount),
+			sourceColumn:             gorm.Expr(sourceColumn+" + ?", amount),
 			"version":                gorm.Expr("version + 1"),
 			"updated_at":             time.Now(),
-		}).Error; err != nil {
-			return err
+		})
+		if result.Error != nil {
+			return result.Error
 		}
+		if result.RowsAffected != 1 {
+			if amount > 0 {
+				return ErrPaymentCreditOverflow
+			}
+			return ErrInsufficientCredits
+		}
+		granted = true
 		if err := tx.First(&account, "user_id = ?", userID).Error; err != nil {
 			return err
 		}
@@ -141,6 +157,9 @@ func (r *Repository) CreateTaskWithCreditReservation(task *model.Task, order *mo
 		if err := tx.Create(task).Error; err != nil {
 			return err
 		}
+		if err := repo.syncTaskResourceReferences(task, true); err != nil {
+			return err
+		}
 		if task.Operation == "cloud_agent" && task.ProjectID != "" {
 			repo.canvasChanged(task.UserID, task.ProjectID)
 		}
@@ -167,6 +186,9 @@ func (r *Repository) CreateTaskWithActiveLimit(task *model.Task, activeTaskLimit
 			return err
 		}
 		if err := tx.Create(task).Error; err != nil {
+			return err
+		}
+		if err := repo.syncTaskResourceReferences(task, true); err != nil {
 			return err
 		}
 		if task.Operation == "cloud_agent" && task.ProjectID != "" {
@@ -224,6 +246,9 @@ func (r *Repository) RetryTaskWithBilling(userID string, prepared *model.Task, o
 			"provider_request_id": "", "poll_stage": "", "next_poll_at": nil,
 			"provider_cancel_status": "", "provider_cancel_error": "", "provider_cancel_attempts": 0,
 			"provider_cancel_requested_at": nil, "provider_cancelled_at": nil, "provider_cancel_next_check_at": nil,
+			// attempts 只统计当前 route run 的领取次数；新 run 必须重新计数，
+			// 否则首次领取就会被 createDirectTaskAttempt 当成旧任务缺少提交记录。
+			"attempts":                  0,
 			"route_run":                 gorm.Expr("route_run + ?", 1),
 			"logical_model_revision_id": prepared.LogicalModelRevisionID, "route_id": prepared.RouteID,
 			"channel_model_id": prepared.ChannelModelID, "input_json": prepared.InputJSON, "protocol_binding_json": prepared.ProtocolBindingJSON,
@@ -244,6 +269,9 @@ func (r *Repository) RetryTaskWithBilling(userID string, prepared *model.Task, o
 		}
 		if updated.RowsAffected != 1 {
 			return ErrTaskNotRetryable
+		}
+		if err := New(tx).resyncTaskResourceReferences(taskID); err != nil {
+			return err
 		}
 		if err := tx.Delete(&model.TaskTextDelta{}, "user_id = ? AND task_id = ?", userID, taskID).Error; err != nil {
 			return err

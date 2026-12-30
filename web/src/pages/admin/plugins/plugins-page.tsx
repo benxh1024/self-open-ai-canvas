@@ -3,7 +3,7 @@ import { Switch } from "@/pages/admin/ui/controls";
 import { AlipayCircleFilled, WechatFilled } from "@ant-design/icons";
 import { ZHIFUFM_LOGO_SRC } from "@/components/payment-brand-icons";
 import type { ColumnsType } from "antd/es/table";
-import { CloudUpload, PlugZap, RefreshCw, Search, SlidersHorizontal, Trash2 } from "lucide-react";
+import { CloudUpload, PlugZap, RefreshCw, Search, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 
@@ -35,7 +35,7 @@ export default function AdminPluginsPage() {
     const [savingId, setSavingId] = useState("");
     const [uploadOpen, setUploadOpen] = useState(false);
     const [search, setSearch] = useState("");
-    const [kind, setKind] = useState<"all" | "application" | "protocol" | "payment" | "uploaded">("all");
+    const [kind, setKind] = useState<"all" | "application" | "protocol" | "payment" | "sms" | "uploaded">("all");
     const [availability, setAvailability] = useState<"all" | "available" | "unavailable">("all");
     const [page, setPage] = useState(1);
     const [pageSize, setPageSize] = useState(20);
@@ -213,6 +213,11 @@ export default function AdminPluginsPage() {
             fixed: screens.md ? "right" : undefined,
             render: (_, item) => (
                 <div className="flex items-center justify-end gap-1">
+                    {item.management.kind === "sms" && (
+                        <Button size="small" onClick={() => navigate("/admin/settings/sms")}>
+                            配置渠道
+                        </Button>
+                    )}
                     <Button size="small" aria-label={`查看 ${item.manifest.name} 详情`} onClick={() => setDetailId(item.manifest.id)}>
                         查看
                     </Button>
@@ -228,9 +233,6 @@ export default function AdminPluginsPage() {
             description={loading ? "正在读取插件…" : `共 ${items.length} 个插件 · 官方应用 ${applicationCount} · 系统协议 ${protocolCount} · 支付协议 ${paymentCount} · 已停用 ${unavailableCount}`}
             actions={
                 <>
-                    <Button icon={<SlidersHorizontal className="size-4" />} onClick={() => navigate("/admin/request-protocols")}>
-                        请求协议工作台
-                    </Button>
                     <Button icon={<RefreshCw className="size-4" />} loading={loading} onClick={() => void reload()}>
                         刷新
                     </Button>
@@ -241,7 +243,6 @@ export default function AdminPluginsPage() {
             }
         >
             <AdminDataTable
-                toolbarFiltersAlwaysVisible={false}
                 toolbar={
                     <Input
                         className="app-list-search"
@@ -271,6 +272,7 @@ export default function AdminPluginsPage() {
                                 { value: "application", label: "官方应用插件" },
                                 { value: "protocol", label: "系统协议插件" },
                                 { value: "payment", label: "支付协议插件" },
+                                { value: "sms", label: "短信服务插件" },
                                 { value: "uploaded", label: "上传的自定义插件" },
                             ]}
                         />
@@ -383,5 +385,6 @@ function managementOrder(value: PluginManagement) {
 function managementLabel(value: PluginManagement) {
     if (value.origin === "uploaded") return "自定义插件";
     if (value.kind === "application") return "官方应用";
+    if (value.kind === "sms") return "系统短信服务";
     return value.kind === "payment" ? "系统支付协议" : "系统协议";
 }

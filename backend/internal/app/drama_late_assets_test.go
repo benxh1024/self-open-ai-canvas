@@ -83,7 +83,7 @@ func TestLateAssetsExtractFromCurrentEpisodeScript(t *testing.T) {
 	shots := []production.ScriptShot{
 		{Scene: "县招待所大堂", Characters: []string{"周大明", "张维民"}, Props: []string{"铜壳收音机"}, Speaker: "张维民", Dialogue: "这台机器还能修。", Action: "张维民提着收音机走进大堂", SourceQuote: "张维民身材魁梧，国字脸"},
 	}
-	if err := run.applyScriptShots(episode, shots, nil, production.ScriptEpisode{}, false, nil); err != nil {
+	if err := run.applyScriptShots(episode, production.ScriptParseResult{Shots: shots}, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	casts, err := svc.repo.DramaCasts(project.ID)
@@ -165,7 +165,7 @@ func TestLateAssetDraftQueuesInAutoMode(t *testing.T) {
 	run := lateAssetRun(svc, project, productionRow)
 	shots := []production.ScriptShot{{Scene: "县招待所", Characters: []string{"张维民"}, Action: "走进大厅"}}
 	hints := []production.ScriptCast{{Kind: "character", Name: "张维民", Appearance: "魁梧中年，藏青色中山装"}}
-	if err := run.applyScriptShots(episode, shots, hints, production.ScriptEpisode{}, false, &dramaRewriteSteps{}); err != nil {
+	if err := run.applyScriptShots(episode, production.ScriptParseResult{Shots: shots, Cast: hints}, false, &dramaRewriteSteps{}); err != nil {
 		t.Fatal(err)
 	}
 	casts, err := svc.repo.DramaCasts(project.ID)
@@ -236,7 +236,7 @@ func TestLateAssetEmptyExtractDoesNotQueueImage(t *testing.T) {
 	shots := []production.ScriptShot{
 		{Scene: "后院", Characters: []string{"路过的路人"}, Action: "有人从门口走过"},
 	}
-	if err := run.applyScriptShots(episode, shots, nil, production.ScriptEpisode{}, false, nil); err != nil {
+	if err := run.applyScriptShots(episode, production.ScriptParseResult{Shots: shots}, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	job := extractJob(t, run, episode.ID)
@@ -299,7 +299,7 @@ func TestLateAssetHintsSkipExtractAndKeepExisting(t *testing.T) {
 		{Kind: "scene", Name: "周家小院", Appearance: "堆满零件的小院"},
 		{Kind: "character", Name: "周大明", Appearance: "试图改写已有外貌"},
 	}
-	if err := run.applyScriptShots(episode, shots, hints, production.ScriptEpisode{}, false, nil); err != nil {
+	if err := run.applyScriptShots(episode, production.ScriptParseResult{Shots: shots, Cast: hints}, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	if extractJob(t, run, episode.ID) != nil {
@@ -332,6 +332,7 @@ func TestLateAssetHintsSkipExtractAndKeepExisting(t *testing.T) {
 }
 
 func TestDramaReferencesInProgressSkipsEmptyBrief(t *testing.T) {
+	p := &model.DramaProduction{Status: model.DramaStatusRunning}
 	cast := model.DramaCast{ID: "new-1", Name: "张维民", Kind: "character"}
 	shots := []model.DramaShot{{SegmentIndex: 0, CastIDsJSON: `["new-1"]`}}
 	lookup := func(id string) (model.DramaCast, bool) {
@@ -340,16 +341,16 @@ func TestDramaReferencesInProgressSkipsEmptyBrief(t *testing.T) {
 		}
 		return model.DramaCast{}, false
 	}
-	if names := dramaReferencesInProgress(0, shots, lookup, true); len(names) != 0 {
+	if names := dramaReferencesInProgress(0, shots, lookup, DramaSettings{MediaMode: DramaMediaAuto}, p); len(names) != 0 {
 		t.Fatalf("empty appearance must not block video: %v", names)
 	}
 	cast.ImageStatus = model.DramaMediaQueued
-	if names := dramaReferencesInProgress(0, shots, lookup, true); len(names) != 0 {
+	if names := dramaReferencesInProgress(0, shots, lookup, DramaSettings{MediaMode: DramaMediaAuto}, p); len(names) != 0 {
 		t.Fatalf("queued empty appearance must not block video: %v", names)
 	}
 	cast.ImageStatus = ""
 	cast.Appearance = "身材魁梧，穿藏青色中山装"
-	if names := dramaReferencesInProgress(0, shots, lookup, true); len(names) != 1 || names[0] != "张维民" {
+	if names := dramaReferencesInProgress(0, shots, lookup, DramaSettings{MediaMode: DramaMediaAuto}, p); len(names) != 1 || names[0] != "张维民" {
 		t.Fatalf("described asset should wait for its reference image: %v", names)
 	}
 }

@@ -57,6 +57,7 @@ const settings: AuthSettings = {
     smsBindingAvailable: false,
     emailBindingAvailable: false,
     loginMode: "modal",
+    captcha: { provider: "none" },
     smsLogin: false,
     emailLogin: false,
     smsRegistration: false,
@@ -146,7 +147,13 @@ function LocationProbe() {
 function currentLocation() {
     return document.querySelector("[data-location]")!.textContent;
 }
+async function acceptAgreement() {
+    const checkbox = document.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(checkbox).toBeTruthy();
+    if (!checkbox!.checked) await act(async () => checkbox!.click());
+}
 async function showRegistration(overrides: Partial<AuthSettings> = {}, settingsFailed = false, next = "/from-form") {
+    const firstRender = !root;
     if (!root) {
         const host = document.createElement("div");
         document.body.append(host);
@@ -162,6 +169,11 @@ async function showRegistration(overrides: Partial<AuthSettings> = {}, settingsF
             </antd.ConfigProvider>,
         );
     });
+    const checkbox = document.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    if (checkbox && firstRender) {
+        expect(checkbox.checked).toBe(false);
+        await acceptAgreement();
+    }
 }
 async function input(label: string, value: string) {
     const node = document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
@@ -271,8 +283,9 @@ test("已消费的邮件票据和 Turnstile 令牌不会阻止恢复或再次发
         if (sessions === 1) throw new Error("会话读取失败");
         return { user };
     };
-    await showRegistration({ emailVerificationRequired: true, emailRegistration: true, turnstileEnabled: true, turnstileSiteKey: "local-test-only" });
+    await showRegistration({ emailVerificationRequired: true, emailRegistration: true, captcha: { provider: "turnstile", siteKey: "local-test-only" } });
     await input("邮箱", "wechat-fixture@example.com");
+    await act(async () => (challenges.at(-1)!.callback as (token: string) => void)("send-code-token"));
     await clickButton("获取验证码");
     await input("邮件验证码", "123456");
     await submit();
@@ -286,7 +299,7 @@ test("已消费的邮件票据和 Turnstile 令牌不会阻止恢复或再次发
     expect(registrations).toBe(1);
     expect(registrationBodies).toMatchObject([{ ticket: "single-use-email-ticket", emailCode: "123456", turnstileToken: "single-use-turnstile-token" }]);
     expect(verifications).toBe(1);
-    expect(challenges).toHaveLength(1);
+    expect(challenges).toHaveLength(2);
     expect(registrationsRead).toBe(1);
     expect(sessions).toBe(2);
     expect(currentLocation()).toBe(target);
@@ -325,4 +338,48 @@ test("注册请求本身失败仍允许修正后重试，未创建账号可正�
     await clickButton("使用已有账号登录");
     expect(cancellations).toBe(1);
     expect(currentLocation()).toBe(`/login?next=${encodeURIComponent("/from-form")}`);
+});
+
+test("微信补全注册支持推广码预填、编辑、清空且 rerender 不恢复旧值", async () => {
+    window.sessionStorage.setItem("yingce:referral-code", "wx23ab45");
+    await showRegistration();
+    const referralInput = document.querySelector<HTMLInputElement>('input[aria-label="推广码（选填）"]');
+    expect(referralInput).toBeTruthy();
+    expect(referralInput!.value).toBe("wx23ab45");
+
+    // 清空后 rerender 不恢复，提交不带 referralCode
+    await input("推广码（选填）", "");
+    expect(referralInput!.value).toBe("");
+    await showRegistration();
+    expect(document.querySelector<HTMLInputElement>('input[aria-label="推广码（选填）"]')!.value).toBe("");
+    await submit();
+    expect(registrationBodies).toHaveLength(1);
+    expect((registrationBodies[0] as Record<string, unknown>).referralCode).toBeUndefined();
+    expect(window.sessionStorage.getItem("yingce:referral-code")).toBeNull();
+});
+
+test("微信首次补全即使后端回传 acceptedTerms=true 也默认未勾选，切换验证方式后需重新勾选", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => {
+        root!.render(
+            <antd.ConfigProvider theme={{ token: { motion: false } }}>
+                <MemoryRouter initialEntries={["/wechat/register"]}>
+                    <WechatRegistrationForm settings={{ ...settings, emailVerificationRequired: true, emailRegistration: true, smsRegistration: true }} settingsFailed={false} onReloadSettings={() => {}} next="/from-form" />
+                    <LocationProbe />
+                </MemoryRouter>
+            </antd.ConfigProvider>,
+        );
+    });
+    const checkbox = () => document.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    expect(checkbox().checked).toBe(false);
+    await submit();
+    expect(registrations).toBe(0);
+    await acceptAgreement();
+    expect(checkbox().checked).toBe(true);
+    const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>('button[role="tab"]'));
+    const otherTab = tabs.find((tab) => tab.getAttribute("aria-selected") === "false")!;
+    await act(async () => otherTab.click());
+    expect(checkbox().checked).toBe(false);
 });

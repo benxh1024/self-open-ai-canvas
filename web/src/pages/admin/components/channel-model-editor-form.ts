@@ -3,7 +3,7 @@ import type { FormInstance } from "antd";
 import { defaultModelCapabilityConfig, normalizeLegacyImageResolutionConfig, normalizeModelCapabilityConfig, officialVideoCapabilityPreset, type ModelCapabilityConfig } from "@/lib/model-capabilities";
 import { imagePresetForRatio, imageSizePresets, imageResolutionTiers } from "@/lib/image-size-presets";
 import { definitionForRelease, modelProtocolSupportsTokenBilling, type ModelProtocolDefinition } from "@/lib/model-protocols";
-import type { ChannelModel } from "@/services/api/wallet";
+import { ChannelModel } from "@/services/api/admin-channels";
 import type { ModelTag } from "@/lib/model-tags";
 import { imageParameterAppliesTo, initializeImageRatioDefaults, resolveImageParameters, standardImageSizeEncoding } from "@/lib/image-parameters";
 import { findProtocolWorkflow, resolveWorkflowVideoScreenSpec } from "@/lib/video-screen-specs";
@@ -234,7 +234,7 @@ export function validateChannelModelPrices(values: Pick<ChannelModelFormValues, 
     if (selectorIssues.length) throw new PriceTierIssue(selectorIssues[0].row, selectorIssues.map((issue) => issue.message).join("；"));
     const operations: Record<string, string[]> = {
         text: ["text_generation"],
-        image: ["text_to_image", "image_to_image"],
+        image: ["text_to_image", "image_to_image", "layered_generation", "layer_decomposition"],
         video: ["text_to_video", "image_to_video", "video_to_video", ...(values.capabilityConfig?.video?.processing ? ["enhance", "depth"] : [])],
         audio: [],
     };

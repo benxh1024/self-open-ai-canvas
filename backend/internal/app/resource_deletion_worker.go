@@ -12,12 +12,15 @@ import (
 )
 
 const resourceDeletionLease = 2 * time.Minute
+const maxResourceDeletionAttempts = 30
+const resourceDeletionExhaustedInterval = 24 * time.Hour
 const incompleteResourceRetention = time.Hour
 const detachedReadyResourceRetention = 24 * time.Hour
 
 func (s *Service) startResourceDeletionWorker(ctx context.Context) {
 	s.runWorkerLoop(func(ctx context.Context) {
 		s.cleanupCanvasTransferSessions()
+		s.backfillTaskResourceReferences(ctx)
 		s.drainResourceDeletionJobs(32)
 		s.cleanupExpiredTeamAssetPublications()
 		s.cleanupStaleAnnouncementImageDrafts()
@@ -31,6 +34,7 @@ func (s *Service) startResourceDeletionWorker(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				s.backfillTaskResourceReferences(ctx)
 				s.drainResourceDeletionJobs(32)
 				s.cleanupExpiredTeamAssetPublications()
 				if time.Since(lastPeriodicCleanup) >= time.Hour {
@@ -48,6 +52,12 @@ func (s *Service) startResourceDeletionWorker(ctx context.Context) {
 func (s *Service) cleanupCanvasTransferSessions() {
 	if err := s.repo.CleanupCanvasTransfers(time.Now().Add(-7 * 24 * time.Hour)); err != nil {
 		log.Printf("canvas transfer cleanup failed: %v", err)
+	}
+}
+
+func (s *Service) backfillTaskResourceReferences(ctx context.Context) {
+	if err := s.repo.WithContext(ctx).BackfillTaskResourceReferences(50); err != nil && ctx.Err() == nil {
+		slog.WarnContext(ctx, "task resource reference backfill failed", "error", err)
 	}
 }
 
@@ -74,8 +84,6 @@ func (s *Service) cleanupDetachedResources() {
 }
 
 func (s *Service) cleanupDetachedUserResources(userID string, candidates []model.Resource) error {
-	s.storageMu.Lock()
-	defer s.storageMu.Unlock()
 	resourceIDs := make([]string, 0, len(candidates))
 	candidateSet := make(map[string]struct{}, len(candidates))
 	for _, resource := range candidates {
@@ -139,7 +147,12 @@ func (s *Service) cleanupDetachedUserResources(userID string, candidates []model
 		}
 	}
 	deletionJobs := resourceDeletionJobs(userID, physicalObjects)
-	if err := s.repo.DeleteDetachedResources(detached, deletionJobs); err != nil {
+	// 重型引用 JSON 扫描放在全局 storageMu 之外；锁内只执行带二次校验的事务删除，
+	// 避免清理扫描长时间阻塞全站上传配额与素材删除。
+	s.storageMu.Lock()
+	err = s.repo.DeleteDetachedResources(detached, deletionJobs)
+	s.storageMu.Unlock()
+	if err != nil {
 		return err
 	}
 	slog.Info("detached resource cleanup", "removed", len(detached), "user", userID)
@@ -201,6 +214,14 @@ func (s *Service) drainResourceDeletionJobs(limit int) {
 		}
 		if err := s.deleteStoredResourceObject(job.UserID, resource); err != nil {
 			delay := resourceDeletionRetryDelay(job.Attempts)
+			if job.Attempts >= maxResourceDeletionAttempts {
+				// 超过最大重试次数后保留 Outbox 记录供人工定位对象，拉长下次尝试间隔并告警，
+				// 不再无限高频重试；记录仍在说明物理对象未确认删除。
+				delay = resourceDeletionExhaustedInterval
+				slog.Error("resource deletion job exhausted retries; physical object pending manual cleanup",
+					"job_id", job.ID, "resource_id", job.ResourceID, "object_key", job.ObjectKey,
+					"attempts", job.Attempts, "error", err)
+			}
 			if retryErr := s.repo.RetryResourceDeletionJob(job.ID, owner, err.Error(), time.Now().Add(delay)); retryErr != nil {
 				log.Printf("resource deletion worker retry update failed for %s: %v", job.ID, retryErr)
 			}

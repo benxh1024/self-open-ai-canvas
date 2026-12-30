@@ -6,13 +6,14 @@ import { useAdminContext } from "./admin-context";
 import { AdminPageFrame } from "./components/admin-shell";
 import { readAnnouncementPendingReview } from "./components/admin-announcement-safety";
 import { BillingAutoRefundToggle } from "./components/billing-auto-refund-toggle";
-import { AdminSegmented } from "./ui/controls";
+import { AdminViewTabs } from "./components/admin-ui";
 
 const AnalyticsPanel = lazy(() => import("./components/analytics-panel"));
 const AdminAnnouncementsPanel = lazy(() => import("./components/admin-announcements-panel"));
 const AdminBannerAnnouncementsPanel = lazy(() => import("./components/admin-banner-announcements-panel"));
 const CreditOperationsPanel = lazy(() => import("./components/credit-operations-panel"));
 const AccessSettingsPanel = lazy(() => import("./components/access-settings-panel"));
+const SMSSettingsPanel = lazy(() => import("./components/sms-settings-panel"));
 const EmailSettingsPanel = lazy(() => import("./components/email-settings-panel"));
 const FeatureAvailabilityPanel = lazy(() => import("./components/feature-availability-panel"));
 const StorageResourcesPanel = lazy(() => import("./components/storage-resources-panel"));
@@ -114,6 +115,14 @@ export function EmailSettingsPage() {
     );
 }
 
+export function SMSSettingsPage() {
+    return (
+        <AdminPageFrame title="短信与验证码" description="管理发送渠道、认证方式与短信记录" scroll>
+            <SMSSettingsPanel />
+        </AdminPageFrame>
+    );
+}
+
 export function FeatureAvailabilityPage() {
     return (
         <AdminPageFrame title="功能开放" description="决定前台用户能看到和使用哪些功能" scroll>
@@ -133,11 +142,9 @@ export function StorageResourcesPage() {
 export function AgentLessonsPage() {
     const [view, setView] = useState<"documents" | "lessons">("documents");
     return (
-        <AdminPageFrame
-            title="Agent 记忆"
-            description="按用户只读查看记忆文件；编辑、撤销和确认由用户本人处理"
-            actions={
-                <AdminSegmented<"documents" | "lessons">
+        <AdminPageFrame title="Agent 记忆" description="按用户只读查看记忆文件；编辑、撤销和确认由用户本人处理" scroll>
+            <div className="mb-3 flex items-center justify-between gap-3">
+                <AdminViewTabs<"documents" | "lessons">
                     ariaLabel="记忆视图"
                     value={view}
                     onChange={setView}
@@ -146,9 +153,7 @@ export function AgentLessonsPage() {
                         { value: "lessons", label: "旧版经验" },
                     ]}
                 />
-            }
-            scroll
-        >
+            </div>
             {view === "documents" ? <AgentMemoryDocumentsPanel /> : <AgentLessonsPanel />}
         </AdminPageFrame>
     );

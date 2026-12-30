@@ -363,11 +363,14 @@ export function configuredModelMatchesCapability(config: AiConfig, model: string
     return selectableModelsByCapability(config, capability).includes(normalized);
 }
 
+// RunningHub 四要素就绪判断；配置门禁与普通媒体节点的工作流回退共用同一语义。
+export function isRunningHubConfigReady(config: AiConfig) {
+    const key = config.runningHub.apiKey;
+    return Boolean(config.runningHub.enabled && config.runningHub.baseUrl.trim() && key.trim() && config.runningHub.workflowId.trim());
+}
+
 function isAiConfigReady(config: AiConfig, model: string) {
-    if (config.taskWorkflowProvider === "runninghub") {
-        const key = config.runningHub.apiKey;
-        return Boolean(config.runningHub.enabled && config.runningHub.baseUrl.trim() && key.trim() && config.runningHub.workflowId.trim());
-    }
+    if (config.taskWorkflowProvider === "runninghub") return isRunningHubConfigReady(config);
     const channel = resolveModelChannel(config, model);
     return Boolean(model.trim() && channel.baseUrl.trim() && channel.apiKey.trim());
 }
@@ -555,7 +558,13 @@ export function createModelChannel(channel?: Partial<ModelChannel>): ModelChanne
 export function resolveModelChannel(config: AiConfig, value: string) {
     const decoded = decodeChannelModel(value);
     const model = decoded?.model || value;
-    const matched = decoded ? config.channels.find((channel) => channel.id === decoded.channelId) : config.channels.find((channel) => channel.models.includes(model));
+    if (decoded) {
+        const matched = config.channels.find((channel) => channel.id === decoded.channelId);
+        if (matched) return matched;
+        // 显式绑定了 channelId 的模型不能回落到其它渠道，否则会把请求和计费发到错误的上游。
+        return createModelChannel({ id: decoded.channelId, name: "渠道已删除", apiKey: "", models: [model] });
+    }
+    const matched = config.channels.find((channel) => channel.models.includes(model));
     return matched || config.channels[0] || createModelChannel({ id: "default", name: "默认渠道", baseUrl: config.baseUrl, apiKey: config.apiKey, apiFormat: config.apiFormat, models: config.models.map(modelOptionName) });
 }
 

@@ -1,5 +1,6 @@
 import { NODE_DEFAULT_SIZE } from "@/constant/canvas";
 import { commitCanvasGenerationResult } from "@/lib/canvas/canvas-generation-result";
+import { currentMediaVersion, mediaVersionAdoptBlock } from "@/lib/canvas/canvas-media-versions";
 import { batchOutputResultPending } from "@/lib/canvas/canvas-batch-references";
 import { findCanvasNodeAsset } from "@/lib/canvas/canvas-node-asset";
 import { findAvailableGenerationGroupPosition, imageGenerationChildPosition } from "@/lib/canvas/canvas-generation-layout";
@@ -28,10 +29,52 @@ import { CanvasNodeType, type CanvasGenerationMode, type CanvasNodeData, type Ca
 export function generationTaskInput(task: GenerationTask) {
     if (!task.inputJson) return null;
     try {
-        return JSON.parse(task.inputJson) as { mode?: CanvasGenerationMode; metadata?: { nodeId?: string; sourceNodeId?: string; domainProjectId?: string; layerDecomposition?: boolean; edit?: string }; prompt?: string };
+        return JSON.parse(task.inputJson) as {
+            mode?: CanvasGenerationMode;
+            operation?: string;
+            layering?: { layerCount?: number; layerDescriptions?: string[] };
+            metadata?: {
+                nodeId?: string;
+                sourceNodeId?: string;
+                videoDraft?: boolean;
+                domainProjectId?: string;
+                layerDecomposition?: boolean;
+                layeredGeneration?: { enabled?: boolean; layerCount?: number; layerDescriptions?: string[] };
+                edit?: string;
+            };
+            prompt?: string;
+        };
     } catch {
         return null;
     }
+}
+
+export function unverifiedVideoVersion(node: CanvasNodeData | null) {
+    if (node?.type !== CanvasNodeType.Video || mediaVersionAdoptBlock(node) || node.metadata?.taskId || node.metadata?.videoDraftStage) return;
+    const version = currentMediaVersion(node);
+    if (version?.source === "generate" && version.media.storageKey && version.generation?.taskId && version.generation.videoDraft === undefined) return version;
+}
+
+/** 旧版本只存了任务 ID。核对当前资源后才恢复样片操作，不重绑已结束的轮询。 */
+export function recoverMediaVersionDraft(node: CanvasNodeData, versionId: string, projectId: string, task: GenerationTask, resolution: string): CanvasNodeData {
+    const version = unverifiedVideoVersion(node);
+    if (!version || version.id !== versionId || !projectId || task.projectId !== projectId || task.id !== version.generation?.taskId) return node;
+    if (task.type !== "canvas_video" || task.status !== "succeeded" || !task.providerRequestId?.trim()) return node;
+    const input = generationTaskInput(task);
+    if (input?.mode !== "video" || input.metadata?.videoDraft !== true) return node;
+    if (parseBackendGenerationResult(task).video?.storageKey !== version.media.storageKey) return node;
+
+    const videoDraft = { stage: "draft_ready" as const, sourceTaskId: task.id, resolution };
+    return {
+        ...node,
+        metadata: {
+            ...node.metadata,
+            mediaVersions: node.metadata?.mediaVersions?.map((item) => (item.id === version.id ? { ...item, generation: { ...item.generation, videoDraft } } : item)),
+            videoDraftStage: videoDraft.stage,
+            videoDraftSourceTaskId: task.id,
+            videoDraftResolution: resolution,
+        },
+    };
 }
 
 export function generationTaskNodeId(task: GenerationTask) {
@@ -252,14 +295,9 @@ export async function buildGenerationTaskNodeResult(node: CanvasNodeData, task: 
             completion.videoDraftResolution = undefined;
             completion.taskStage = `${formatVideoResolutionLabel(node.metadata.vquality)} 成片已完成`;
         }
-        const videoSize = fitNodeSize(video.width || node.width || VIDEO_NODE_MAX_SIZE.width, video.height || node.height || VIDEO_NODE_MAX_SIZE.height, VIDEO_NODE_MAX_SIZE.width, VIDEO_NODE_MAX_SIZE.height);
-        const geometry = node.metadata?.locked
-            ? {}
-            : {
-                  width: videoSize.width,
-                  height: videoSize.height,
-                  position: { x: node.position.x + node.width / 2 - videoSize.width / 2, y: node.position.y + node.height / 2 - videoSize.height / 2 },
-              };
+        // 生成回填保持占位框已有尺寸与位置，不按成片比例重算；仅尺寸异常时兜底。
+        const videoSize = preserveImageNodeSize(node, fitNodeSize(video.width || VIDEO_NODE_MAX_SIZE.width, video.height || VIDEO_NODE_MAX_SIZE.height, VIDEO_NODE_MAX_SIZE.width, VIDEO_NODE_MAX_SIZE.height));
+        const geometry = { width: videoSize.width, height: videoSize.height };
         return {
             ...node,
             type: CanvasNodeType.Video,
@@ -430,9 +468,12 @@ export function shouldRecoverCanvasImageOutputs(node: CanvasNodeData) {
 }
 
 async function buildGenerationTaskNodeResults(node: CanvasNodeData, task: GenerationTask, nodes: CanvasNodeData[]) {
-    if (generationTaskInput(task)?.metadata?.layerDecomposition) return buildImageLayerTaskResult(node, task, nodes);
-    const resultNode = await buildGenerationTaskNodeResult(node, task, nodes);
+    const taskInput = generationTaskInput(task);
     const images = generationTaskMode(task) === "image" ? parseBackendGenerationResult(task).images || [] : [];
+    // 任务入参是首选口径；节点兜底只接受真实多图结果，旧任务或重试丢参时不会把单图误当图层组。
+    const layered = Boolean(taskInput?.operation === "layered_generation" || taskInput?.layering?.layerCount || taskInput?.metadata?.layeredGeneration?.enabled || (node.metadata?.layeredGeneration?.enabled && images.length > 1));
+    if (taskInput?.metadata?.layerDecomposition || layered) return buildImageLayerTaskResult(node, task, nodes);
+    const resultNode = await buildGenerationTaskNodeResult(node, task, nodes);
     if (images.length <= 1) return { node: resultNode, additionalNodes: [] as CanvasNodeData[] };
     const children: CanvasNodeData[] = [];
     for (let index = 0; index < images.length; index += 1) {
@@ -492,6 +533,8 @@ async function buildGenerationTaskNodeResults(node: CanvasNodeData, task: Genera
 
 export async function buildImageLayerTaskResult(node: CanvasNodeData, task: GenerationTask, nodes: CanvasNodeData[]) {
     const images = parseBackendGenerationResult(task).images || [];
+    const taskInput = generationTaskInput(task);
+    const layerDescriptions = taskInput?.layering?.layerDescriptions || taskInput?.metadata?.layeredGeneration?.layerDescriptions || node.metadata?.layeredGeneration?.layerDescriptions || [];
     if (node.metadata?.taskId === task.id && node.metadata.content && node.metadata.imageLayerGroup && node.metadata.generationOutputCount === images.length)
         return {
             node: node.metadata.status === "success" ? node : { ...node, metadata: { ...node.metadata, ...completedTaskMetadata(task), status: "success" as const } },
@@ -548,7 +591,7 @@ export async function buildImageLayerTaskResult(node: CanvasNodeData, task: Gene
         children.push({
             id,
             type: CanvasNodeType.Image,
-            title: decoded.layers[index].transparent ? `图层 ${index + 1}` : "底图",
+            title: layerDescriptions[index]?.trim() || (decoded.layers[index].transparent ? `图层 ${index + 1}` : "底图"),
             ...size,
             position: (() => {
                 const position = imageGenerationChildPosition(node.position, size.width, size, index);

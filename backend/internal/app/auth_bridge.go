@@ -2,10 +2,13 @@ package app
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"yingce/backend/internal/auth"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/repository"
 )
 
 const SessionCookieName = auth.SessionCookieName
@@ -20,8 +23,9 @@ type (
 	AuthUser                    = auth.AuthUser
 	RegistrationSettingRequest  = auth.RegistrationSettingRequest
 	PublicRegistrationSetting   = auth.PublicRegistrationSetting
-	TurnstileSettingRequest     = auth.TurnstileSettingRequest
-	PublicTurnstileSetting      = auth.PublicTurnstileSetting
+	CaptchaSettingRequest       = auth.CaptchaSettingRequest
+	PublicCaptchaSetting        = auth.PublicCaptchaSetting
+	EmailCodeRequest            = auth.EmailCodeRequest
 	PasswordResetRequest        = auth.PasswordResetRequest
 	EmailSettingRequest         = auth.EmailSettingRequest
 	PublicEmailSetting          = auth.PublicEmailSetting
@@ -67,21 +71,27 @@ type authHost struct {
 
 func (h authHost) RequireAdmin(user *model.User) error {
 	if h.svc == nil {
-		return nil
+		return kernel.Unauthorized("请先登录")
 	}
 	return h.svc.RequireAdmin(user)
 }
 
 func (h authHost) EncryptSecret(value string) (string, error) {
 	if h.svc == nil {
-		return value, nil
+		if value == "" {
+			return "", nil
+		}
+		return "", errors.New("认证服务未初始化，无法加密密钥")
 	}
 	return h.svc.encryptSettingSecret(value)
 }
 
 func (h authHost) DecryptSecret(value string) (string, error) {
 	if h.svc == nil {
-		return value, nil
+		if value == "" {
+			return "", nil
+		}
+		return "", errors.New("认证服务未初始化，无法解密密钥")
 	}
 	return h.svc.decryptSettingSecret(value)
 }
@@ -100,11 +110,11 @@ func (h authHost) BrandName() string {
 	return h.svc.appearanceBrandName()
 }
 
-func (h authHost) EnsureSignupBonus(userID string) error {
+func (h authHost) EnsureSignupBonus(repo *repository.Repository, userID string) error {
 	if h.svc == nil {
 		return nil
 	}
-	return h.svc.ensureSignupBonus(userID)
+	return h.svc.ensureSignupBonusWithRepo(repo, userID)
 }
 
 func (h authHost) BindReferral(inviteeID string, code string) {
@@ -132,6 +142,21 @@ func (h authHost) RequestRetryAfter(ctx context.Context, key string, window time
 		return 0
 	}
 	return h.svc.RequestRetryAfter(ctx, key, window)
+}
+
+func (h authHost) EnqueueEmail(task func()) error {
+	if h.svc == nil {
+		go task()
+		return nil
+	}
+	if h.svc.runWorkerTask(task) {
+		return nil
+	}
+	if h.svc.IsDraining() {
+		return errors.New("后台 worker 正在停止，无法接收邮件任务")
+	}
+	go task()
+	return nil
 }
 
 func (s *Service) authDomain() *auth.Service {
@@ -186,20 +211,20 @@ func (s *Service) UpdateRegistrationSetting(actor *model.User, req RegistrationS
 	return s.authDomain().UpdateRegistrationSetting(actor, req)
 }
 
-func (s *Service) AdminTurnstileSetting(actor *model.User) (*PublicTurnstileSetting, error) {
-	return s.authDomain().AdminTurnstileSetting(actor)
+func (s *Service) AdminCaptchaSetting(actor *model.User) (*PublicCaptchaSetting, error) {
+	return s.authDomain().AdminCaptchaSetting(actor)
 }
 
-func (s *Service) UpdateTurnstileSetting(actor *model.User, req TurnstileSettingRequest) (*PublicTurnstileSetting, error) {
-	return s.authDomain().UpdateTurnstileSetting(actor, req)
+func (s *Service) UpdateCaptchaSetting(actor *model.User, req CaptchaSettingRequest) (*PublicCaptchaSetting, error) {
+	return s.authDomain().UpdateCaptchaSetting(actor, req)
 }
 
 func (s *Service) RegistrationEnabled() (bool, error) {
 	return s.authDomain().RegistrationEnabled()
 }
 
-func (s *Service) SendPasswordResetEmailCode(rawEmail string) error {
-	return s.authDomain().SendPasswordResetEmailCode(rawEmail)
+func (s *Service) SendPasswordResetEmailCode(req EmailCodeRequest) error {
+	return s.authDomain().SendPasswordResetEmailCode(req)
 }
 
 func (s *Service) ResetPassword(req PasswordResetRequest) error {
@@ -218,8 +243,8 @@ func (s *Service) EmailEnabled() (bool, error) {
 	return s.authDomain().EmailEnabled()
 }
 
-func (s *Service) SendRegistrationEmailCode(rawEmail string) error {
-	return s.authDomain().SendRegistrationEmailCode(rawEmail)
+func (s *Service) SendRegistrationEmailCode(req EmailCodeRequest) error {
+	return s.authDomain().SendRegistrationEmailCode(req)
 }
 
 func (s *Service) VerifyRegistrationEmailCode(email string, rawCode string) (*model.EmailVerificationCode, error) {

@@ -2,6 +2,11 @@
 
 本文件是影策仓库中 AI、自动化工具和协作者的工作约定。用户当前任务优先于本文件；本文件优先于个人习惯。所有结论应能回溯到代码、配置、测试、日志或文档，不用历史印象替代现状。
 
+> **权威文档层级（防跨模型失真）**：
+> 1. **终极真相**：仓库代码、`backend/internal/architecture_test.go`（分层静态守卫）与 Compose / 脚本配置。
+> 2. **唯一权威规范**：本文件 + [系统架构与分层规范](docs/content/docs/backend/architecture.mdx) + [工程与代码规范](docs/content/docs/backend/coding-standards.mdx) + [UI 设计系统规范](docs/ui-design-system.md)。
+> 3. **现行专题与索引**：见 [docs/index.md](docs/index.md)。`docs/design/` 与 `docs/plans/` 仅作专项参考或演进计划，引用前须核对代码现状，不得覆盖代码与权威规范。
+
 ## 1. 项目边界
 
 影策（`ddcat-ai/open-ai-canvas`）是面向 AI 影视与短剧创作的工作台，当前仍在快速开发。公开接口、数据结构和部署配置可能直接调整；除非任务明确要求，不为旧字段、旧 API 或旧数据增加兼容层。
@@ -44,7 +49,7 @@ cd web && bun run dev
 
 ### 其他本地开发说明
 
-1. 先读取任务涉及的入口、调用方、配置、锁文件和相邻测试；先理解现状，再决定是否抽象或重构。
+1. 按改动定位入口与调用方。行为变更看相邻测试，依赖或构建变更查配置与锁文件，依据实际职责决定是否重构。
 2. 使用 `rg` / `rg --files` 搜索，优先并行读取相关文件。不要为了“统一风格”改动无关模块、依赖、格式或用户已有修改。
 3. 先形成目标边界：页面负责什么、service 负责什么、handler/service/repository 如何分层、数据和错误如何流动。新增 helper 必须消除真实重复或隔离明确协议，不能只透传参数。
 4. 检查 `git status --short`。不覆盖、不回滚、不清理非本次产生的变更；不使用 `git reset --hard`、`git checkout --` 或宽范围删除。
@@ -65,7 +70,7 @@ cd web && bun run dev
 
 ### 后端
 
-- `backend/internal/handler/`：HTTP 入参、鉴权上下文、调用 service、返回统一响应；不放业务判断和数据库查询。
+- `backend/internal/handler/`：HTTP 入参、鉴权上下文、调用 service、返回统一响应（请求体严格解码用 `decodeStrictJSON`，绑定失败统一 `failBind`，业务错误统一 `failService`）；不放业务判断和数据库查询，禁止 import `internal/app`、`internal/repository`、`internal/database`、`gorm.io/gorm`（由 `backend/internal/architecture_test.go` 静态守护）。
 - `backend/internal/service/`：稳定导入面。只再导出 `internal/app` 的类型、常量和包级函数（`aliases_*.go`）。handler/cmd 继续 import 本包。
 - `backend/internal/app/`：HTTP 组合根和尚未拆出的业务实现。校验、权限、跨域编排从这里进入。画布生成调度仍主要在 `provider.go`；文本 / 图片 / 视频遗留 / 音频 / HTTP / 声明式协议分别在 `provider_text.go`、`provider_image.go`、`provider_video.go`、`provider_audio.go`、`provider_http_client.go`、`provider_protocol.go`。技能库在 `internal/skills`，提示词与风格在 `internal/prompts`，登录注册在 `internal/auth`，画布分享在 `internal/canvas`，资源引用解析在 `internal/assets`，运行时策略/限流/worker 在 `internal/platform`，错误码与通用工具在 `internal/kernel`，出站 SSRF 在 `internal/outbound`，Agent 上下文检查点契约在 `internal/agentcontext`。域包不得 import `internal/service` 或 `internal/app`。
 - `backend/internal/repository/`：GORM 查询和持久化；不承载业务策略。
@@ -135,7 +140,7 @@ cd web && bun run dev
 
 ## 7. 本地开发、部署和数据目录
 
-- 先阅读 `.env.example` 和对应 Compose 文件。宿主机后端开发必须使用 Git 忽略的 `.local/project-workbench-debug`，通过 `CANVAS_BACKEND_DATA_DIR` 显式指定；不要把 `backend/data` 当作开发账号数据库。
+- 配置本地环境、调整部署或排查启动问题时，查 `.env.example` 和所用的 Compose 文件。宿主机后端开发必须使用 Git 忽略的 `.local/project-workbench-debug`，通过 `CANVAS_BACKEND_DATA_DIR` 显式指定；不要把 `backend/data` 当作开发账号数据库。
 - 本地缓存放 `.local/cache`；不要提交数据库、上传文件、`.env`、真实密钥、构建产物或编辑器配置。
 - 会话中使用的临时文件统一放在仓库根目录的 `.local/tmp/`，包括临时脚本、生成的图片和视频、下载素材及中间产物。需要时创建该目录，用户明确指定存放位置时按其要求执行。
 - 宿主机开发：`backend/` 运行 `CANVAS_BACKEND_DATA_DIR=../.local/project-workbench-debug go run ./cmd/server`，`web/` 使用 Bun 和 Vite；不要用 pnpm/npm 覆盖同一套 `node_modules`，也不要提交 `pnpm-lock.yaml` 或 `package-lock.json`。Docker 热更新使用 `docker-compose.dev.yml`；本地构建运行使用 `docker-compose.local.yml`。

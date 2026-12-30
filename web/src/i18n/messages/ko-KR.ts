@@ -80,6 +80,7 @@ export const koKR: Messages = {
             settings: "설정",
             toolboxImage: "이미지 생성",
             toolboxVideo: "동영상 생성",
+            mediaParse: "미디어 추출",
         },
     },
     shell: {
@@ -133,6 +134,15 @@ export const koKR: Messages = {
         },
     },
     auth: {
+        phone: {
+            bind: "휴대폰 번호 연결",
+            change: "휴대폰 번호 변경",
+            unbound: "연결된 번호 없음",
+            saved: "번호를 인증하고 저장했습니다",
+            failed: "번호를 저장할 수 없습니다",
+            cancel: "취소",
+            setPasswordFirst: "기존 로그인 방식으로 본인 인증을 한 뒤 위에서 비밀번호를 설정하세요.",
+        },
         wechat: {
             completeTitle: "WeChat 가입 완료",
             newAccount: "가입을 완료해 주세요. 기존 계정이 있다면 로그인 후 계정 설정에서 WeChat을 연결하세요.",
@@ -152,7 +162,7 @@ export const koKR: Messages = {
             loginTitle: "{{brand}}에 오신 것을 환영합니다",
             registerTitle: "{{brand}} 계정 만들기",
             recoveryTitle: "비밀번호 재설정",
-            recoveryDescription: "계정 이메일을 인증한 뒤 새 비밀번호를 설정하세요.",
+            recoveryDescription: "등록된 연락처를 인증한 뒤 새 비밀번호를 설정하세요.",
             dialogLabel: "로그인 또는 회원가입",
             tagline: "AI 기반 영상·숏드라마 제작 플랫폼",
             features: {
@@ -208,6 +218,9 @@ export const koKR: Messages = {
             displayNamePlaceholder: "표시 이름 (선택)",
             emailOptional: "이메일 (선택)",
             emailPlaceholder: "이메일 (선택), 로그인 및 보안 확인용",
+            referralCode: "추천 코드 (선택)",
+            referralCodePlaceholder: "추천 코드 (선택, 8자리 영문/숫자)",
+            referralCodeInvalidHint: "추천 코드는 I, L, O, 0, 1을 제외한 8자리 영문 또는 숫자여야 합니다. 형식이 올바르지 않아도 가입은 완료되지만 추천은 연결되지 않습니다.",
             method: "인증 방식",
             password: "비밀번호",
             passwordPlaceholder: "비밀번호 (8자 이상)",
@@ -303,7 +316,7 @@ export const koKR: Messages = {
             title: "환경설정",
             description: "외관, 표시 언어, 생성 완료 알림과 새 생성 작업의 기본값을 설정합니다.",
             interface: "외관 및 언어",
-            interfaceDescription: "이 기기의 표시만 바뀝니다.",
+            interfaceDescription: "도우미 외형은 계정에 동기화되며 테마와 언어는 이 기기에 저장됩니다.",
             theme: "테마",
             themeLight: "라이트",
             themeDark: "다크",

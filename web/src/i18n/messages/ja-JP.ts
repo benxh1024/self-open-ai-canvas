@@ -80,6 +80,7 @@ export const jaJP: Messages = {
             settings: "設定",
             toolboxImage: "画像生成",
             toolboxVideo: "動画生成",
+            mediaParse: "素材解析",
         },
     },
     shell: {
@@ -133,6 +134,15 @@ export const jaJP: Messages = {
         },
     },
     auth: {
+        phone: {
+            bind: "携帯番号を連携",
+            change: "携帯番号を変更",
+            unbound: "携帯番号は未連携です",
+            saved: "携帯番号を認証して保存しました",
+            failed: "携帯番号を保存できませんでした",
+            cancel: "キャンセル",
+            setPasswordFirst: "元のログイン方法で本人確認を行い、上でパスワードを設定してください。",
+        },
         wechat: {
             completeTitle: "WeChat 登録を完了",
             newAccount: "登録を完了してください。既存のアカウントがある場合は、ログイン後にアカウント設定から WeChat を連携してください。",
@@ -152,7 +162,7 @@ export const jaJP: Messages = {
             loginTitle: "{{brand}} へようこそ",
             registerTitle: "{{brand}} アカウントを作成",
             recoveryTitle: "パスワードの再設定",
-            recoveryDescription: "アカウントのメールを確認してから、新しいパスワードを設定します。",
+            recoveryDescription: "登録した連絡先を確認して、新しいパスワードを設定します。",
             dialogLabel: "ログインまたは新規登録",
             tagline: "AI で映像とショートドラマをつくる制作プラットフォーム",
             features: {
@@ -208,6 +218,9 @@ export const jaJP: Messages = {
             displayNamePlaceholder: "表示名（任意）",
             emailOptional: "メール（任意）",
             emailPlaceholder: "メール（任意）ログインと本人確認に使用",
+            referralCode: "紹介コード（任意）",
+            referralCodePlaceholder: "紹介コード（任意・8文字の英数字）",
+            referralCodeInvalidHint: "紹介コードは8文字の英数字（I・L・O・0・1を除く）です。形式が無効でも登録は完了しますが、紹介関係は紐付けられません。",
             method: "認証方法",
             password: "パスワード",
             passwordPlaceholder: "パスワード（8 文字以上）",
@@ -303,7 +316,7 @@ export const jaJP: Messages = {
             title: "環境設定",
             description: "外観、表示言語、生成完了の通知と、新しい生成タスクの初期値を設定します。",
             interface: "外観と言語",
-            interfaceDescription: "この端末の表示だけが変わります。",
+            interfaceDescription: "アシスタントの外見はアカウントで同期されます。テーマと言語はこの端末に保存されます。",
             theme: "テーマ",
             themeLight: "ライト",
             themeDark: "ダーク",

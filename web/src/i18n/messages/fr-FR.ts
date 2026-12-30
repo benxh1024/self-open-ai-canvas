@@ -80,6 +80,7 @@ export const frFR: Messages = {
             settings: "Paramètres",
             toolboxImage: "Génération d'images",
             toolboxVideo: "Génération de vidéos",
+            mediaParse: "Extraction de médias",
         },
     },
     shell: {
@@ -133,6 +134,15 @@ export const frFR: Messages = {
         },
     },
     auth: {
+        phone: {
+            bind: "Associer un numéro",
+            change: "Changer de numéro",
+            unbound: "Aucun numéro associé",
+            saved: "Numéro vérifié et enregistré",
+            failed: "Impossible d’enregistrer le numéro",
+            cancel: "Annuler",
+            setPasswordFirst: "Confirmez votre identité avec votre moyen de connexion initial, puis définissez un mot de passe ci-dessus.",
+        },
         wechat: {
             completeTitle: "Terminer l’inscription WeChat",
             newAccount: "Terminez l’inscription. Si vous avez déjà un compte, connectez-vous puis associez WeChat dans les paramètres du compte.",
@@ -152,7 +162,7 @@ export const frFR: Messages = {
             loginTitle: "Bienvenue sur {{brand}}",
             registerTitle: "Créer votre compte {{brand}}",
             recoveryTitle: "Réinitialiser le mot de passe",
-            recoveryDescription: "Vérifiez l'e-mail du compte, puis définissez un nouveau mot de passe.",
+            recoveryDescription: "Vérifiez vos coordonnées associées, puis définissez un nouveau mot de passe.",
             dialogLabel: "Connexion ou inscription",
             tagline: "Le studio de création vidéo et de mini-séries propulsé par l'IA",
             features: {
@@ -208,6 +218,9 @@ export const frFR: Messages = {
             displayNamePlaceholder: "Nom affiché (facultatif)",
             emailOptional: "E-mail (facultatif)",
             emailPlaceholder: "E-mail (facultatif), pour la connexion et la sécurité",
+            referralCode: "Code de parrainage (facultatif)",
+            referralCodePlaceholder: "Code de parrainage (facultatif, 8 caractères)",
+            referralCodeInvalidHint: "Le code doit comporter 8 lettres ou chiffres (sans I, L, O, 0, 1). L'inscription reste possible sans liaison de parrainage.",
             method: "Méthode de vérification",
             password: "Mot de passe",
             passwordPlaceholder: "Mot de passe (8 caractères min.)",
@@ -303,7 +316,7 @@ export const frFR: Messages = {
             title: "Préférences",
             description: "Réglez l'apparence, la langue et les alertes de fin de génération, ainsi que les valeurs par défaut des nouvelles générations.",
             interface: "Apparence et langue",
-            interfaceDescription: "Ne change que l'affichage sur cet appareil.",
+            interfaceDescription: "L’apparence de l’assistant est synchronisée avec votre compte. Le thème et la langue sont enregistrés sur cet appareil.",
             theme: "Thème",
             themeLight: "Clair",
             themeDark: "Sombre",

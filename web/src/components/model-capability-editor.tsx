@@ -27,6 +27,7 @@ import {
     normalizeModelCapabilityConfig,
     officialVideoCapabilityPreset,
     type ImageCapabilityConfig,
+    type ImageLayeringCapabilityConfig,
     type ImageResponseFormat,
     type ModelCapabilityConfig,
     type TextCapabilityConfig,
@@ -64,7 +65,7 @@ export function ModelCapabilityEditor({ value, onChange, protocol, definition, c
         return <TextCapabilityEditor value={value} onChange={onChange} protocol={protocol} disabled={disabled} section={section} />;
     }
     if (capability === "image") {
-        return <ImageCapabilityEditor value={value} onChange={onChange} protocol={protocol} model={model} imageParameters={imageParameters} disabled={disabled} templateEditing={templateEditing} section={section} />;
+        return <ImageCapabilityEditor value={value} onChange={onChange} protocol={protocol} definition={definition} model={model} imageParameters={imageParameters} disabled={disabled} templateEditing={templateEditing} section={section} />;
     }
     const workflow = findProtocolWorkflow(workflows, protocol, model);
     const storedProfile = normalizeModelCapabilityConfig(value || defaultModelCapabilityConfig(protocol, model)).video!;
@@ -473,15 +474,25 @@ function ImageCapabilityEditor({
     value,
     onChange,
     protocol,
+    definition,
     model,
     imageParameters,
     disabled,
     templateEditing,
     section,
-}: Required<Pick<Props, "model" | "disabled">> & Pick<Props, "value" | "onChange" | "protocol" | "section" | "imageParameters" | "templateEditing">) {
+}: Required<Pick<Props, "model" | "disabled">> & Pick<Props, "value" | "onChange" | "protocol" | "definition" | "section" | "imageParameters" | "templateEditing">) {
     const stored = normalizeModelCapabilityConfig(value || { version: 1, image: defaultImageCapabilityConfig(protocol, model) }).image!;
     const profile = imageParameters ? resolveImageParameters(stored, imageParameters, model, protocol) : stored;
     const update = (patch: Partial<ImageCapabilityConfig>) => onChange?.({ version: 1, image: { ...profile, ...patch } });
+    const interactionsField = definition?.parameters?.some((parameter) => parameter.name === "extra.imageInteractions") && (
+        <ParameterField
+            label="Interactions 协议"
+            description="开启后，该渠道模型通过 /v1beta/interactions 生成图片"
+            supported={profile.interactions?.supported === true}
+            disabled={disabled}
+            onChange={(supported) => update({ interactions: { supported } })}
+        />
+    );
     const updateReferences = (patch: Partial<ImageCapabilityConfig["references"]>) => update({ references: { ...profile.references, ...patch } });
     const updateSize = (patch: Partial<ImageCapabilityConfig["size"]>) => update({ size: { ...profile.size, ...patch } });
     const updateQuality = (patch: Partial<ImageCapabilityConfig["quality"]>) => update({ quality: { ...profile.quality, ...patch } });
@@ -536,6 +547,9 @@ function ImageCapabilityEditor({
                     </section>
                 )}
                 <ImageResponseFormatEditor value={profile.responseFormat} disabled={disabled} onChange={(responseFormat) => update({ responseFormat })} />
+                {interactionsField}
+                <ImageLayeringFields title="分层生成" description="一次提示词返回一组同画幅 PNG；只在已验证的线路开启" value={profile.layeredGeneration} minimum={3} disabled={disabled} onChange={(layeredGeneration) => update({ layeredGeneration })} />
+                <ImageLayeringFields title="拆分已有图" description="把一张已有图片拆成一组同画幅图层" value={profile.layerDecomposition} minimum={3} disabled={disabled} onChange={(layerDecomposition) => update({ layerDecomposition })} />
             </div>,
         );
     }
@@ -594,11 +608,23 @@ function ImageCapabilityEditor({
                         <NumberField label="单次生成张数" value={profile.maxOutputs} min={1} disabled={disabled} onChange={(maxOutputs) => update({ maxOutputs: maxOutputs || 1 })} />
                     </ProtocolParameterCard>
                     <ProtocolParameterCard step="03" title="可选参数" description="控制质量、背景与响应格式">
+                        {interactionsField}
                         <ParameterField label="图片质量" description="发送 quality 参数" supported={profile.quality.supported} disabled={disabled} onChange={(supported) => updateQuality({ supported })} />
                         {qualityChoices}
                         <BooleanField label="透明背景" value={profile.transparentBackground} disabled={disabled} onChange={(transparentBackground) => update({ transparentBackground })} />
                         <ImageResponseFormatEditor value={profile.responseFormat} disabled={disabled} onChange={(responseFormat) => update({ responseFormat })} />
                         <ParameterField label="output_format" description="发送 PNG 输出格式" supported={profile.outputFormat.supported} disabled={disabled} onChange={(supported) => update({ outputFormat: { supported } })} />
+                    </ProtocolParameterCard>
+                    <ProtocolParameterCard step="04" title="分层能力" description="仅对已用真实回包验证过的渠道开启；关闭后画布不显示分层入口">
+                        <ImageLayeringFields title="分层生成" description="提示词一次输出同画幅背景与透明前景 PNG" value={profile.layeredGeneration} minimum={3} disabled={disabled} onChange={(layeredGeneration) => update({ layeredGeneration })} />
+                        <ImageLayeringFields
+                            title="拆分已有图"
+                            description="用一张源图拆成同画幅图层，背景层由模型补全遮挡"
+                            value={profile.layerDecomposition}
+                            minimum={3}
+                            disabled={disabled}
+                            onChange={(layerDecomposition) => update({ layerDecomposition })}
+                        />
                     </ProtocolParameterCard>
                 </div>
             </div>,
@@ -655,6 +681,7 @@ function ImageCapabilityEditor({
             </CapabilityGroup>
 
             <CapabilityGroup title="可选参数" description="质量、背景与响应格式等非必填能力">
+                {interactionsField}
                 <ParameterField label="图片质量" description="发送 quality 参数" supported={profile.quality.supported} disabled={disabled} onChange={(supported) => updateQuality({ supported })} />
                 {qualityChoices}
                 <BooleanField label="透明背景" value={profile.transparentBackground} disabled={disabled} onChange={(transparentBackground) => update({ transparentBackground })} />
@@ -973,6 +1000,67 @@ function ParameterField({ label, description, supported, disabled, onChange }: {
                 <span>支持</span>
                 <Switch aria-label={`${label}支持`} size="sm" disabled={disabled} checked={supported} onChange={onChange} />
             </label>
+        </div>
+    );
+}
+
+function ImageLayeringFields({
+    title,
+    description,
+    value,
+    minimum,
+    disabled,
+    onChange,
+}: {
+    title: string;
+    description: string;
+    value?: ImageLayeringCapabilityConfig;
+    minimum: number;
+    disabled: boolean;
+    onChange: (value?: ImageLayeringCapabilityConfig) => void;
+}) {
+    const enabled = value?.supported === true;
+    const minLayers = Math.min(6, Math.max(minimum, Math.floor(Number(value?.minLayers) || minimum)));
+    const maxLayers = Math.min(6, Math.max(minLayers, Math.floor(Number(value?.maxLayers) || Math.max(minLayers, 4))));
+    const defaultLayers = Math.min(maxLayers, Math.max(minLayers, Math.floor(Number(value?.defaultLayers) || minLayers)));
+    return (
+        <div className="space-y-2">
+            <ParameterField label={title} description={description} supported={enabled} disabled={disabled} onChange={(supported) => onChange(supported ? { supported: true, minLayers, maxLayers, defaultLayers } : undefined)} />
+            {enabled ? (
+                <div className="grid gap-2 sm:grid-cols-3">
+                    <NumberField
+                        label="最少图层"
+                        value={minLayers}
+                        min={minimum}
+                        max={6}
+                        disabled={disabled}
+                        onChange={(next) => {
+                            const nextMin = Math.min(6, Math.max(minimum, Math.floor(Number(next) || minimum)));
+                            const nextMax = Math.max(nextMin, maxLayers);
+                            onChange({ supported: true, minLayers: nextMin, maxLayers: nextMax, defaultLayers: Math.min(nextMax, Math.max(nextMin, defaultLayers)) });
+                        }}
+                    />
+                    <NumberField
+                        label="最多图层"
+                        value={maxLayers}
+                        min={minimum}
+                        max={6}
+                        disabled={disabled}
+                        onChange={(next) => {
+                            const nextMax = Math.min(6, Math.max(minLayers, Math.floor(Number(next) || minLayers)));
+                            onChange({ supported: true, minLayers, maxLayers: nextMax, defaultLayers: Math.min(nextMax, Math.max(minLayers, defaultLayers)) });
+                        }}
+                    />
+                    <NumberField
+                        label="默认图层数"
+                        value={defaultLayers}
+                        min={minLayers}
+                        max={maxLayers}
+                        disabled={disabled}
+                        onChange={(next) => onChange({ supported: true, minLayers, maxLayers, defaultLayers: Math.min(maxLayers, Math.max(minLayers, Math.floor(Number(next) || minLayers))) })}
+                    />
+                </div>
+            ) : null}
         </div>
     );
 }

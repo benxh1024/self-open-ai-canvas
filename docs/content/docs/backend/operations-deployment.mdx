@@ -132,6 +132,12 @@ CANVAS_REGISTRATION_ENABLED=false
 
 `CANVAS_PUBLIC_BASE_URL` 是后端为外部模型签发本地存储资源短期地址时使用的公网根地址，不应包含 `/api`。它不能替代 HTTPS 反向代理，也不会放宽出站 SSRF 限制。
 
+### 首页模板与前端产物
+
+托管部署和外部数据库部署都由 web 容器发布前端产物，backend 将同一目录只读挂载到 `/srv/web`，用于渲染首页 SEO 和站点图标。托管部署默认使用命名卷 `web-data`，外部数据库部署默认使用宿主机目录 `./web-data`。如需调整存储位置，设置 `CANVAS_WEB_DATA_PATH` 即可。
+
+`CANVAS_WEB_INDEX_PATH` 指向 backend 容器内的公开首页模板，未设置或留空时使用 `/srv/web/index.html`。只有使用其他模板文件时才需要覆盖它。模板内容会公开返回，请勿指向配置文件或密钥。若模板不可读，Nginx 会回退到静态首页，排查时应核对首次返回的 HTML 是否包含后台配置的 SEO 标题。
+
 ### 复用已有 PostgreSQL 和 Redis
 
 如果服务器或本地 Docker 主机已经运行 PostgreSQL、Redis，可以使用仓库提供的

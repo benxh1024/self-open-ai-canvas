@@ -1,7 +1,7 @@
-const origins = ['https://yuxibox.xyz', 'https://newapi.bobby707.xyz'];
+const origins = ['https://yuxibox.xyz', 'https://newapi.bobby707.xyz', 'https://8ip8.com', 'https://sd25.app'];
 
 export const meta = {
-  apiVersion: 1, key: 'yingce-video', name: '影策视频渠道', version: '1.0.3',
+  apiVersion: 1, key: 'yingce-video', name: '影策视频渠道', version: '1.0.11',
   author: { name: 'Yingce' }, models: ['yingce-video-router'],
   protocols: ['openai_video'], fetchMode: 'per_task',
   channelConfig: { type: 'object', properties: {
@@ -59,10 +59,11 @@ function normalize(input) {
     }
     delete input.input;
   }
-  const allowed = ['model', 'prompt', 'seconds', 'duration', 'resolution', 'ratio', 'aspect_ratio', 'size', 'images', 'videos', 'audios', 'image_urls', 'video_urls', 'audio_urls', 'input_reference', 'content'];
+  const allowed = ['model', 'prompt', 'seconds', 'duration', 'resolution', 'ratio', 'aspect_ratio', 'size', 'images', 'videos', 'audios', 'image_urls', 'video_urls', 'audio_urls', 'input_reference', 'content', 'generate_audio', 'enable_audio', 'mode'];
   for (const key of Object.keys(input)) {
     if (!allowed.includes(key)) throw new Error('Unsupported video parameter: ' + key);
   }
+  if (input.mode !== undefined && input.mode !== 'first_last_frame') throw new Error('Unsupported video parameter: mode');
   if (!String(input.prompt || '').trim() && !Array.isArray(input.content)) throw new Error('prompt or content is required');
   const body = Object.assign({}, input);
   if (body.duration !== undefined) {
@@ -102,22 +103,66 @@ export const protocols = { openai_video: {
   },
   render(ctx, task) {
     const result = {};
-    if (task.status === 'SUCCESS') result.video_url = 'https://api.yingce.tv/v1/videos/' + encodeURIComponent(task.task_id) + '/content';
+    if (task.status === 'SUCCESS') {
+      result.video_url = 'https://api.yingce.tv/v1/videos/' + encodeURIComponent(task.task_id) + '/content';
+      // 影策优先读取 url。只返回剪映的成片直链，渠道票据和其他上游地址留在网关。
+      const media = task.data && task.data.video_url;
+      if (typeof media === 'string' &&
+          /^https:\/\/v(?:5|26)-octo-download\.jianying\.com\/[^/?#\\\s]+\/[^/?#\\\s]+\/video\/[^?#\\\s]+\?[^#\\\s]+$/.test(media) &&
+          !/[?&](?:key|api_key|token|access_token|authorization|ticket)=/i.test(media)) {
+        result.url = media;
+      }
+    }
     if (task.status === 'FAILURE') result.error = { message: videoFailureMessage(task.data) };
     return result;
   },
 } };
 
+// The sd25 catalog may name this model either seedance-2.0-fast-s or the
+// seedance-2.0-fast-seconds form, so match both and keep the field mapping
+// and the 480p/720p pricing independent of which string is configured.
+function isSd25(row) {
+  return /^seedance-2\.0-fast-s(?:econds)?(?:$|[·:])/i.test(String(row.id));
+}
+
+function sd25Resolution(body) {
+  if (typeof body.size === 'string' && /^\d+x\d+$/i.test(body.size)) {
+    const pixels = Math.min(...body.size.toLowerCase().split('x').map(Number));
+    return pixels <= 480 ? '480p' : '720p';
+  }
+  const resolution = typeof body.resolution === 'string' ? body.resolution.toLowerCase() : '';
+  return resolution === '480p' || resolution === '720p' ? resolution : '';
+}
+
 function quote(ctx) {
   const row = JSON.parse(ctx.config.catalog).find(item => item.alias === ctx.model);
   if (!row) throw new Error('Unknown local video model');
-  const body = Object.assign({}, ctx.requestBody, { model: row.id });
+  const body = Object.assign({}, ctx.requestBody, { model: String(row.id).split('·')[0] });
+  if (body.mode === 'first_last_frame') delete body.mode;
+  if (isSd25(row)) {
+    if (body.seconds === undefined) body.seconds = 5;
+    if (body.ratio !== undefined && body.aspect_ratio === undefined) body.aspect_ratio = body.ratio;
+    delete body.ratio;
+    if (body.generate_audio !== undefined && body.enable_audio === undefined) body.enable_audio = body.generate_audio;
+    delete body.generate_audio;
+    const fields = { images: 'reference_images', videos: 'reference_videos', audios: 'reference_audios' };
+    for (const name of Object.keys(fields)) {
+      if (body[name] === undefined) continue;
+      body[fields[name]] = body[name];
+      delete body[name];
+    }
+  }
   const labels = Object.keys(row.prices);
   let resolution = body.resolution;
-  if (labels.some(label => label.includes('·')) && resolution === '720p') resolution = '768p';
+  if (isSd25(row)) {
+    resolution = sd25Resolution(body) || '720p';
+    body.resolution = resolution;
+    if (body.aspect_ratio === undefined) body.aspect_ratio = '16:9';
+  }
+  if (!isSd25(row) && labels.some(label => label.includes('·')) && resolution === '720p') resolution = '768p';
   if (!resolution && labels.length === 1 && labels[0] !== 'base') resolution = labels[0];
   if (resolution) body.resolution = resolution;
-  if (body.size && /^\d+x\d+$/i.test(body.size)) {
+  if (!isSd25(row) && body.size && /^\d+x\d+$/i.test(body.size)) {
     const dimensions = String(body.size).toLowerCase().split('x').map(Number);
     const pixels = Math.min(dimensions[0], dimensions[1]);
     const inferred = pixels === 2160 ? '4k' : pixels + 'p';
@@ -131,7 +176,7 @@ function quote(ctx) {
   }
   const price = row.prices[label];
   if (typeof price !== 'number' || !Number.isFinite(price) || price <= 0) throw new Error('Specify a supported resolution');
-  if (row.unit === 'second' && !body.seconds) throw new Error('seconds required for per-second billing');
+  if (row.unit === 'second' && !body.seconds && !isSd25(row)) throw new Error('seconds required for per-second billing');
   const sale = price * (row.unit === 'second' ? body.seconds : 1);
   if (!Number.isFinite(sale)) throw new Error('Invalid task price');
   return { body, sale };
@@ -183,11 +228,15 @@ export function listArtifacts(task) {
 
 export function buildContentRequest(ctx) {
   if (ctx.artifactKey !== 'video') throw new Error('artifact_not_found');
+  const base = origin(ctx);
   const url = ctx.data && (ctx.data.video_url || ctx.data.download_url);
-  if (typeof url === 'string' && url.startsWith('https://') && !url.startsWith(origin(ctx) + '/')) {
+  // 宇熙的 ticket 已授权下载，307 目标仅签发 GET。客户端 HEAD 由网关只返回响应头。
+  if (base === 'https://yuxibox.xyz' && typeof url === 'string' && url.startsWith(base + '/video/') && /[?&]ticket=[^&#]+/.test(url)) {
+    return { url, method: 'GET', credentialless: true };
+  }
+  if (typeof url === 'string' && url.startsWith('https://') && !url.startsWith(base + '/')) {
     return { url, method: ctx.clientRequest.method, credentialless: true };
   }
-  const base = origin(ctx);
   const local = typeof url === 'string' && url.startsWith(base + '/') ? url : base + '/v1/videos/' + encodeURIComponent(ctx.upstreamTaskId) + '/content';
   return { url: local, method: ctx.clientRequest.method, headers: { Authorization: 'Bearer ' + ctx.apiKey } };
 }

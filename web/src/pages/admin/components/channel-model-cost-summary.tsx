@@ -1,5 +1,6 @@
 import { imageQualityLabel } from "@/lib/image-quality";
-import type { ChannelModel, ChannelModelPriceTier } from "@/services/api/wallet";
+import { ChannelModel } from "@/services/api/admin-channels";
+import { ChannelModelPriceTier } from "@/services/api/admin-pricing";
 import { priceCurrencyUnit } from "@/services/api/user-groups";
 import { AdminStatusBadge } from "./admin-ui";
 import { formatModelMarkup, formatModelPrice, modelPriceFields } from "./channel-model-pricing";
@@ -66,7 +67,16 @@ export function specificationLabel(tier: ChannelModelPriceTier) {
     const operation = specific(selector.operation);
     const resolution = specific(selector.vquality) || specific(tier.resolution);
     const duration = specific(selector.videoSeconds) || (tier.videoSeconds ? String(tier.videoSeconds) : "");
-    const operations: Record<string, string> = { text_to_image: "文生图", image_to_image: "图生图", text_to_video: "文生视频", image_to_video: "图生视频", video_to_video: "视频生视频", text_generation: "文本生成" };
+    const operations: Record<string, string> = {
+        text_to_image: "文生图",
+        image_to_image: "图生图",
+        layered_generation: "分层生成",
+        layer_decomposition: "拆分已有图",
+        text_to_video: "文生视频",
+        image_to_video: "图生视频",
+        video_to_video: "视频生视频",
+        text_generation: "文本生成",
+    };
     return (
         [
             operation ? operations[operation] || operation : "",

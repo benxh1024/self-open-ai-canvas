@@ -335,13 +335,13 @@ func queueEpisodeRewritePrompts(repo *repository.Repository, episode *model.Dram
 	return repo.CreateDramaJobs(jobs)
 }
 
-func retryEpisodeRewriteJobs(repo *repository.Repository, projectID string, timingEpisodes []string) error {
+func retryEpisodeRewriteJobs(repo *repository.Repository, projectID string, replayEpisodes []string) error {
 	jobs, err := repo.FailedDramaRewriteTextJobs(projectID)
 	if err != nil {
 		return err
 	}
 	for _, job := range jobs {
-		if job.Kind == model.DramaJobScript && slices.Contains(timingEpisodes, job.EpisodeID) {
+		if job.Kind == model.DramaJobScript && slices.Contains(replayEpisodes, job.EpisodeID) {
 			continue
 		}
 		if job.PayloadJSON == "" {
@@ -389,9 +389,6 @@ func retryEpisodeRewriteJobs(repo *repository.Repository, projectID string, timi
 			job.TaskID, job.Status, job.StartedAt, job.Attempt = "", model.DramaJobQueued, nil, 0
 			promptStatus = model.DramaMediaQueued
 		}
-		if err := repo.BindDramaJobTask(&job, model.DramaJobFailed, previousTaskID); err != nil {
-			return err
-		}
 		var applied bool
 		if job.Kind == model.DramaJobScript {
 			applied, err = repo.UpdateDramaEpisodeIfRevision(job.EpisodeID, payload.Revision, map[string]any{"error": ""})
@@ -403,6 +400,9 @@ func retryEpisodeRewriteJobs(repo *repository.Repository, projectID string, timi
 		}
 		if !applied {
 			return repository.ErrDramaEpisodeRevisionConflict
+		}
+		if err := repo.BindDramaJobTask(&job, model.DramaJobFailed, previousTaskID); err != nil {
+			return err
 		}
 	}
 	return nil

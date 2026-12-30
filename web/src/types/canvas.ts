@@ -257,7 +257,10 @@ export type CanvasMediaVersionMedia = Pick<
     "content" | "storageKey" | "previewContent" | "mimeType" | "bytes" | "durationMs" | "hasAudio" | "waveform" | "waveformVersion" | "naturalWidth" | "naturalHeight" | "videoPreview" | "imageRotation" | "assetId"
 >;
 
-export type CanvasMediaVersionGeneration = Pick<CanvasNodeMetadata, "prompt" | "model" | "producedModel" | "size" | "quality" | "seconds" | "references" | "taskId" | "taskDurationMs">;
+export type CanvasMediaVersionGeneration = Pick<CanvasNodeMetadata, "prompt" | "model" | "producedModel" | "size" | "quality" | "seconds" | "references" | "taskId" | "taskDurationMs"> & {
+    /** 仅记录已完成的版本。null 表示普通视频，缺失时可按原任务核实。 */
+    videoDraft?: { stage: "draft_ready"; sourceTaskId: string; resolution?: string } | { stage: "final_ready" } | null;
+};
 
 export type CanvasMediaVersion = {
     id: string;
@@ -426,6 +429,8 @@ export type CanvasNodeMetadata = {
     batchUsesReferenceImages?: boolean;
     primaryImageId?: string;
     imageBatchExpanded?: boolean;
+    /** 后台为当前模型开启原生分层后，一次提示词返回一组从底到顶的 PNG 图层。 */
+    layeredGeneration?: { enabled: boolean; layerCount: number; layerDescriptions?: string[] };
     /** 拆层请求身份与画布展开位置分离，恢复任务时沿用同一结果消费流程。 */
     layerDecomposition?: { sourceNodeId: string; canvas?: { width: number; height: number } };
     /** 一次拆分从视觉规划起计时；刷新不续发尚未提交的拆图请求。 */

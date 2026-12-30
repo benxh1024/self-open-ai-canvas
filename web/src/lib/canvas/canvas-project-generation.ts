@@ -1,11 +1,10 @@
 import { resolvedMediaConfig } from "@/lib/media-settings";
 import { type GenerationTask } from "@/services/api/task-center";
 import { backendProviderConfig, logicalModelIDForConfig, runBackendGenerationTask, type GenerationTaskDependencies } from "@/services/api/generation-task";
-import { configuredModelMatchesCapability, defaultConfig, normalizeModelOptionValue, normalizeRunningHubCapability, type AiConfig, type WorkflowFieldMapping } from "@/stores/use-config-store";
+import { configuredModelMatchesCapability, defaultConfig, isRunningHubConfigReady, normalizeModelOptionValue, normalizeRunningHubCapability, type AiConfig, type WorkflowFieldMapping } from "@/stores/use-config-store";
 import { resolveImageUrl, uploadImage } from "@/services/image-storage";
 import { resolveMediaUrl, resolveVideoMediaUrl } from "@/services/file-storage";
 import { resourceIdFromStorageKey } from "@/services/api/resources";
-import { sha256Hex } from "@/lib/digest";
 import { NODE_DEFAULT_SIZE } from "@/constant/canvas";
 import { normalizeVideoDuration, normalizeVideoResolution } from "@/lib/video-generation-options";
 import {
@@ -21,6 +20,7 @@ import {
 } from "@/lib/model-capabilities";
 import { modelRequestOptions, resolveCompatibleModel, resolveModelGenerationDefaults, resolveVideoOperation, type ModelGenerationDefaults, type ModelRequirements } from "@/lib/model-selection";
 import { currentGenerationBatchLimit } from "@/lib/generation-batch-limit";
+import { sha256Hex } from "@/lib/sha256";
 import { imageMetadata } from "@/lib/canvas/canvas-generation-task-sync";
 import { producedModelCandidateForGeneration } from "@/lib/canvas/produced-model";
 import { ensureMediaNodeMinimumSize } from "@/lib/canvas/canvas-node-size";
@@ -37,6 +37,14 @@ import { withReferenceImageSize, type ImageDimensions } from "@/lib/canvas/canva
 
 export function videoDraftFinalResolutions(config: AiConfig, model: string) {
     return videoDraftCapabilityFor(config, model)?.finalResolutions ?? [];
+}
+
+/** 版本切换保留编辑器的下次生成设置，成片则必须沿用样片的产出模型。 */
+export function buildVideoDraftUpgradeConfig(config: AiConfig, node: CanvasNodeData | undefined): AiConfig {
+    const metadata = node?.metadata;
+    const model = resolveCanvasGenerationModel(config, metadata?.producedModel || metadata?.model, "video");
+    if (!model || !videoDraftCapabilityFor(config, model)) throw new Error("原样片模型不可用，无法生成成片");
+    return resolvedMediaConfig({ ...config, model, taskWorkflowProvider: "model", videoDraftMode: false }, "video");
 }
 
 export async function runBackendCanvasGenerationTask(
@@ -364,7 +372,8 @@ export function buildVideoGenerationMetadata(
         config,
     );
     if (remakeIssue) throw new Error(remakeIssue);
-    const workflowVideo = node?.type === CanvasNodeType.Config && (config?.taskWorkflowProvider === "runninghub" || isCanvasWorkflowProvider(metadata));
+    // 工作流通道（Config 节点或普通视频节点的回退）按参考图消费媒体，不走模型协议的首尾帧投影。
+    const workflowVideo = config?.taskWorkflowProvider === "runninghub" || (node?.type === CanvasNodeType.Config && isCanvasWorkflowProvider(metadata));
     const videoMode = canvasVideoReferenceMode(node, referenceImageIds.size > 0);
     const useFrames = !workflowVideo && (videoMode === undefined || videoMode === "frames" || usesProjectedVideoReferences(node));
     const startFrame = useFrames ? requireConnectedVideoFrame(metadata?.videoStartFrameNodeId, "首帧", referenceImageIds) : undefined;
@@ -453,13 +462,15 @@ export function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | u
     const selectedModel = resolveGenerationSelection(config, selection);
     if (selection && !selectedModel && !displayOnly) throw new Error("节点选择的模型或渠道已不可用，请重新选择模型后生成");
     if (node && generationSpec?.mode === mode) node = { ...node, metadata: { ...node.metadata, ...generationSpecMetadata(generationSpec) } };
-    // 只有独立 Config 节点读取工作流元数据；普通图片/视频/音频节点始终按基础模型生成。
-    const workflowProvider = mode !== "text" && node?.type === CanvasNodeType.Config && resolveCanvasWorkflowProvider(node.metadata) === "runninghub" ? "runninghub" : "model";
+    const configNodeWorkflow = mode !== "text" && node?.type === CanvasNodeType.Config && resolveCanvasWorkflowProvider(node.metadata) === "runninghub";
     const defaultModel = mode === "image" ? config.imageModel : mode === "video" ? config.videoModel : mode === "audio" ? config.audioModel : config.textModel;
     const fallbackModel = mode === "image" ? defaultConfig.imageModel : mode === "video" ? defaultConfig.videoModel : mode === "audio" ? defaultConfig.audioModel : defaultConfig.textModel;
     const storedModel = resolveCanvasGenerationModel(config, selectedModel || node?.metadata?.model, mode);
     if (selection && selectedModel && !storedModel && !displayOnly) throw new Error("节点选择的模型不支持当前生成模式，请重新选择");
     const preferredModel = storedModel || resolveCanvasGenerationModel(config, defaultModel, mode) || fallbackModel;
+    // 普通视频节点在渠道没有可用视频模型、而 RunningHub 工作流四要素就绪时回退到工作流通道，
+    // 与 Config 节点共用同一条已验证的提交链路；否则「生成」按钮只能在配置门禁处死路跳设置页。
+    const workflowProvider = configNodeWorkflow || (mode === "video" && !preferredModel && isRunningHubConfigReady(config)) ? "runninghub" : "model";
     // 图生图未明确选择尺寸时按参考图比例生成；随后的路由与默认值都把它当作节点选择。
     if (mode === "image" && workflowProvider === "model" && node) node = withReferenceImageSize(config, node, preferredModel, referenceImage);
     // 先合并节点上的实时选择，再做兼容性匹配。否则路由只看到全局默认值，节点改过的时长、分辨率或布尔能力无法参与分流。
@@ -617,18 +628,11 @@ export function supportsVideoReferenceAudio(config: AiConfig) {
 }
 
 export function resetInterruptedGeneration(nodes: CanvasNodeData[]) {
-    const configWidth = NODE_DEFAULT_SIZE[CanvasNodeType.Config].width;
-    const configHeight = NODE_DEFAULT_SIZE[CanvasNodeType.Config].height;
     let changed = false;
     const reset = nodes.map((node) => {
+        // 加载已有画布不重算任何节点尺寸（含配置/脚本的最小尺寸撑大），保持用户排版。
         const mediaNode = ensureMediaNodeMinimumSize(interruptFileUpload(node));
-        const resizedNode =
-            mediaNode.type === CanvasNodeType.Config && (mediaNode.width < configWidth || mediaNode.height < configHeight)
-                ? { ...mediaNode, width: Math.max(mediaNode.width, configWidth), height: Math.max(mediaNode.height, configHeight) }
-                : mediaNode.type === CanvasNodeType.Script && mediaNode.height < NODE_DEFAULT_SIZE[CanvasNodeType.Script].height
-                  ? { ...mediaNode, height: NODE_DEFAULT_SIZE[CanvasNodeType.Script].height }
-                  : mediaNode;
-        const restoredNode = resizedNode.metadata?.status === "loading" ? { ...resizedNode, metadata: { ...resizedNode.metadata, errorDetails: "正在从任务中心恢复生成状态..." } } : resizedNode;
+        const restoredNode = mediaNode.metadata?.status === "loading" ? { ...mediaNode, metadata: { ...mediaNode.metadata, errorDetails: "正在从任务中心恢复生成状态..." } } : mediaNode;
         if (restoredNode !== node) changed = true;
         return restoredNode;
     });

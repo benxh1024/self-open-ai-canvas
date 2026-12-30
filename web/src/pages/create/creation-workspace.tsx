@@ -1,31 +1,52 @@
 import { ImageSizePicker } from "@/components/image-size-picker";
+import { ParameterSettingSection, VideoDurationMenu, VideoSettingsMenu } from "@/components/video-parameter-fields";
 import { workspaceTeamId } from "@/lib/workspace-routes";
 import { ImageParameterFields } from "@/components/image-parameter-fields";
 import { imageResolutionUsesQuality, imageSizePresets } from "@/lib/image-size-presets";
 import { createPortal } from "react-dom";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, Popover } from "antd";
+import { Button, Dropdown, Popover } from "antd";
 import { useWorkspaceTopBarMount } from "@/components/layout/workspace-top-bar-extension";
 import { Tooltip } from "@/components/ui/base/tooltip";
 import { Reorder, LayoutGroup, motion, useReducedMotion } from "motion/react";
 import { type ThinkingLevel, type ThinkingRequest } from "@/lib/text-thinking";
 import { ThinkingLevelSlider } from "@/components/thinking-level-slider";
-import { ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Clapperboard, Clock3, Film, History, Image as ImageIcon, LoaderCircle, Maximize2, MessageSquareText, Minimize2, Plus, SlidersHorizontal, Trash2, Waves, X, Orbit, PenLine } from "lucide-react";
+import {
+    ArrowUp,
+    ChevronDown,
+    ChevronLeft,
+    ChevronRight,
+    Clapperboard,
+    Film,
+    History,
+    Image as ImageIcon,
+    ImagePlus,
+    LoaderCircle,
+    Maximize2,
+    MessageSquareText,
+    Minimize2,
+    Plus,
+    SlidersHorizontal,
+    Trash2,
+    WandSparkles,
+    Waves,
+    X,
+    Orbit,
+    PenLine,
+} from "lucide-react";
 
 import { WorkingGlow } from "@/components/ai/working-indicator";
-import { formatVideoResolutionLabel as videoResolutionLabel } from "@/lib/video-generation-options";
-import { CanvasResourceMentionTextarea } from "@/components/canvas/canvas-resource-mention-textarea";
+import { CanvasResourceMentionTextarea, type CanvasResourceMentionTextareaActions } from "@/components/canvas/canvas-resource-mention-textarea";
 import { VoiceRecordingButton } from "@/components/conversation/voice-recording-button";
 import { SpotlightSurface } from "@/components/ui/aceternity/spotlight-surface";
-import { ModelPicker } from "@/components/model-picker";
+import { CreationModelPicker } from "./creation-model-picker";
 import { aceternityMotion } from "@/lib/aceternity-motion";
 import { CreditSymbol, requestCreditCost } from "@/constant/credits";
 import { ASSET_CATEGORY_LABELS } from "@/lib/asset-category";
 import { formatShotOrdinal } from "@/lib/shot-label";
 import { buildImageResolutionOptions, formatImageResolutionSize, supportsImageResolutionPresets } from "@/lib/image-resolution-tiers";
-import { videoDurationOptions, type ImageCapabilityConfig, type VideoCapabilityConfig } from "@/lib/model-capabilities";
-import { preserveVideoSettings as normalizeVideoValue } from "@/lib/media-settings";
+import type { ImageCapabilityConfig, VideoCapabilityConfig } from "@/lib/model-capabilities";
 import { mediaSettingIssues } from "@/lib/media-settings";
 import { MediaSettingsNotice } from "@/components/media-settings-notice";
 import { mergedImageCapabilityConfig, type ModelRequirements } from "@/lib/model-selection";
@@ -39,7 +60,7 @@ import type { PromptOptimizerProvider } from "@/lib/plugins/plugin-types";
 import { type CreationReference } from "./creation-references";
 import { hasCreationReferenceDrop, readCreationReferenceDrop, type CreationReferenceDrop } from "./creation-reference-drop";
 import { creationAttachmentKind, type CreationAttachment, type CreationMode } from "./creation-assets";
-import { countOptions, modeLabels, qualityOptions, resolutionOptions, type CreationShotRailEntry } from "./creation-types";
+import { countOptions, qualityOptions, type CreationShotRailEntry } from "./creation-types";
 import { creationMessageNeedsResultSync } from "./creation-conversations";
 import "./creation-product.css";
 import "./creation-scrollbars.css";
@@ -152,6 +173,7 @@ export function CreationWorkspaceToolbar({
 
 type ComposerProps = {
     variant: "empty" | "thread";
+    studio?: { modePicker: ReactNode; history: ReactNode; canUseSkills: boolean; landing?: boolean };
     mode: CreationMode;
     prompt: string;
     setPrompt: (value: string) => void;
@@ -218,6 +240,7 @@ function clampCreationPromptHeight(height: number) {
 }
 
 export function CreationComposer(props: ComposerProps) {
+    const editorActions = useRef<CanvasResourceMentionTextareaActions>(null);
     const { t } = useTranslation();
     const [referenceDragOver, setReferenceDragOver] = useState(false);
     const [previewUrl, setPreviewUrl] = useState("");
@@ -278,7 +301,17 @@ export function CreationComposer(props: ComposerProps) {
     const generationCredits = routeQuote ? batchQuoteTotal(routeQuote.amountMicrocredits, props.mode === "image" ? imageTaskCount : 1) : credits;
     const showCost = creditsEnabled && generationCredits !== null && generationCredits !== undefined;
     const formattedCredits = generationCredits?.toLocaleString("zh-CN", { maximumFractionDigits: 6 });
-    const actionLabel = props.referenceReplacementBusy ? "正在替换参考图" : interactionBusy || (props.generationActive && !canSubmit) ? "生成中" : showCost ? `${!userId || routeQuote?.estimated ? "预估" : "消耗"} ${formattedCredits} 积分，发送` : "发送";
+    const landing = props.variant === "empty" && props.studio?.landing;
+    const submitText = landing ? t(`create.landing.submit.${props.mode}`) : "开始创作";
+    const actionLabel = props.referenceReplacementBusy
+        ? "正在替换参考图"
+        : interactionBusy || (props.generationActive && !canSubmit)
+          ? "生成中"
+          : showCost
+            ? `${!userId || routeQuote?.estimated ? "预估" : "消耗"} ${formattedCredits} 积分，${landing ? submitText : "发送"}`
+            : landing
+              ? submitText
+              : "发送";
     // Send-button working state must span the WHOLE generation (not just the
     // submit-lock window): spinner + glow stay while a message is pending and
     // the composer is empty; typing a next prompt returns the arrow so the
@@ -286,11 +319,19 @@ export function CreationComposer(props: ComposerProps) {
     const showWorkingSpinner = interactionBusy || (props.generationActive && !canSubmit);
     const showWorkingGlow = props.generationActive && !canSubmit;
     const placeholder = props.mode === "text" ? "描述你的故事、角色或想继续讨论的创意" : props.mode === "image" ? "描述画面、人物、场景、构图与风格" : "描述镜头内容、运动、光线与节奏";
-    const emptyPlaceholder = "输入你的镜头、画面或故事。也可以添加参考图开始创作";
+    const emptyPlaceholder = landing ? t(`create.landing.placeholder.${props.mode}`) : "输入你的镜头、画面或故事。也可以添加参考图开始创作";
     const imageReferencesSupported = props.imageProfile.references.maxImages > 0;
     const referencesSupported = props.mode === "image" ? imageReferencesSupported : props.mode !== "video" || props.maxReferences > 0;
     const canAddMoreReferences = referencesSupported && props.attachments.length < props.maxReferences;
-    const addReferenceLabel = interactionBusy ? (props.referenceReplacementBusy ? "正在替换参考图" : "生成中暂不能添加参考内容") : canAddMoreReferences ? "添加更多参考内容" : `已达到当前模型的参考内容上限（${props.maxReferences} 个）`;
+    const addReferenceLabel = interactionBusy
+        ? props.referenceReplacementBusy
+            ? "正在替换参考图"
+            : "生成中暂不能添加参考内容"
+        : landing && !referencesSupported
+          ? "请选择支持参考素材的模型"
+          : canAddMoreReferences
+            ? "添加更多参考内容"
+            : `已达到当前模型的参考内容上限（${props.maxReferences} 个）`;
     const handlePromptContentSizeChange = useCallback((naturalHeight: number) => {
         const nextHeight = clampCreationPromptHeight(naturalHeight);
         setPromptHeight((currentHeight) => (currentHeight === nextHeight ? currentHeight : nextHeight));
@@ -405,6 +446,8 @@ export function CreationComposer(props: ComposerProps) {
     // 首页空态嵌在 CreationModeCard 里：外框、投影和悬停描边由卡片统一提供。指针高光也关掉，
     // 否则高光停在页签下沿，会把选中页签和内容面切成两块。
     const embedded = props.variant === "empty";
+    const studio = embedded && props.studio;
+    const voice = <VoiceRecordingButton className="creation-voice-trigger" disabled={interactionBusy} onTranscribed={(text) => props.setPrompt(props.prompt.trim() ? `${props.prompt} ${text}` : text)} />;
     const clearButton =
         props.prompt.trim() || props.attachments.length || props.references.some((reference) => reference.active) ? (
             <Tooltip title="清空提示词和参考内容">
@@ -450,10 +493,25 @@ export function CreationComposer(props: ComposerProps) {
                 </div>
             ) : null}
             <div className="creation-chat-writing-surface">
+                {studio && (landing || referencesSupported) && !props.attachments.length ? (
+                    <Tooltip title={addReferenceLabel}>
+                        <button type="button" className="studio-reference" onClick={props.onOpenLibrary} disabled={interactionBusy || !canAddMoreReferences} aria-label={addReferenceLabel}>
+                            {landing ? (
+                                <>
+                                    <ImagePlus size={18} aria-hidden />
+                                    <span>{t("create.landing.reference")}</span>
+                                </>
+                            ) : (
+                                <Plus aria-hidden />
+                            )}
+                        </button>
+                    </Tooltip>
+                ) : null}
                 <div className="creation-chat-editor">
                     <div className="creation-chat-editor-input" style={props.variant === "empty" ? { height: promptHeight } : undefined}>
                         <CanvasResourceMentionTextarea
                             ref={props.composerFocusRef}
+                            actionsRef={studio ? editorActions : undefined}
                             value={props.prompt}
                             references={props.references}
                             mentionMenuWidth={400}
@@ -592,8 +650,9 @@ export function CreationComposer(props: ComposerProps) {
             </div>
             <footer className="creation-chat-dock">
                 <div className="creation-chat-controls">
+                    {studio && studio.modePicker}
                     {props.variant === "thread" && !workspaceTeamId ? <ModePicker mode={props.mode} onModeChange={props.onModeChange} /> : null}
-                    {referencesSupported && !props.attachments.length ? (
+                    {!studio && referencesSupported && !props.attachments.length ? (
                         <Tooltip title={addReferenceLabel}>
                             <button type="button" className="creation-chat-control" onClick={props.onOpenLibrary} disabled={interactionBusy || !canAddMoreReferences} aria-label={addReferenceLabel}>
                                 <Plus aria-hidden="true" />
@@ -601,29 +660,22 @@ export function CreationComposer(props: ComposerProps) {
                             </button>
                         </Tooltip>
                     ) : null}
-                    <VoiceRecordingButton className="creation-voice-trigger" disabled={interactionBusy} onTranscribed={(text) => props.setPrompt(props.prompt.trim() ? `${props.prompt} ${text}` : text)} />
+                    {!studio && voice}
                     {canOptimizePrompt ? (
                         <Tooltip title="用 AI 优化提示词">
-                            <button type="button" className="creation-chat-control" onClick={() => setPromptOptimizerOpen(true)} aria-label="优化提示词" aria-expanded={promptOptimizerOpen} aria-haspopup="dialog">
+                            <button type="button" className="creation-chat-control is-optimize" onClick={() => setPromptOptimizerOpen(true)} aria-label="优化提示词" aria-expanded={promptOptimizerOpen} aria-haspopup="dialog">
                                 <PenLine />
                                 <span>优化</span>
                             </button>
                         </Tooltip>
                     ) : null}
-                    <ModelPicker
-                        config={props.config}
-                        value={props.model}
-                        onChange={props.onModelChange}
-                        capability={props.mode}
-                        requirements={props.modelRequirements}
-                        className="creation-model-picker"
-                        placeholder={`选择${modeLabels[props.mode]}模型`}
-                        showSelectedPrice={false}
-                        showOptionPrices
-                        variant="creation"
-                    />
-                    {props.mode === "video" || (props.mode === "image" && imageSettingsSupported) ? <GenerationSettingsMenu {...props} /> : null}
-                    {props.mode === "video" ? <DurationMenu profile={props.videoProfile} seconds={props.seconds} onChange={props.setSeconds} /> : null}
+                    <CreationModelPicker config={props.config} value={props.model} onChange={props.onModelChange} mode={props.mode} requirements={props.modelRequirements} />
+                    {props.mode === "video" ? (
+                        <VideoSettingsMenu profile={props.videoProfile} ratio={props.ratio} onRatioChange={props.setRatio} videoQuality={props.videoQuality} onVideoQualityChange={props.setVideoQuality} />
+                    ) : props.mode === "image" && imageSettingsSupported ? (
+                        <GenerationSettingsMenu {...props} />
+                    ) : null}
+                    {props.mode === "video" ? <VideoDurationMenu profile={props.videoProfile} seconds={props.seconds} onChange={props.setSeconds} /> : null}
                     {props.mode === "text" ? (
                         <>
                             <Tooltip title={interactionBusy ? "生成中，此开关将在下次发送时生效" : props.textStreaming ? "流式输出已开启" : "流式输出已关闭"}>
@@ -636,9 +688,17 @@ export function CreationComposer(props: ComposerProps) {
                             <ThinkingControl levels={props.textThinkingLevels} value={props.textThinkingRequest} resolvedLevel={props.textThinkingLevel} onChange={props.setTextThinkingLevel} disabled={interactionBusy} />
                         </>
                     ) : null}
+                    {studio && studio.canUseSkills ? (
+                        <button type="button" className="creation-chat-control studio-skills" disabled={interactionBusy} onClick={() => editorActions.current?.openReferencePicker()} aria-label={t("nav.tools.skills")}>
+                            <WandSparkles aria-hidden />
+                            <span>{t("nav.tools.skills")}</span>
+                        </button>
+                    ) : null}
                     {!embedded && clearButton}
                 </div>
                 {embedded && clearButton}
+                {studio && studio.history}
+                {studio && voice}
                 <Button
                     type="text"
                     className={`creation-submit ${showCost ? "has-cost" : ""}`}
@@ -662,7 +722,7 @@ export function CreationComposer(props: ComposerProps) {
                     ) : null}
                     <span className="creation-submit-action" aria-hidden>
                         {showWorkingSpinner ? <LoaderCircle className="size-4 animate-spin" /> : <ArrowUp className="size-4" />}
-                        <span>{showWorkingSpinner ? "生成中" : "开始创作"}</span>
+                        <span>{showWorkingSpinner ? "生成中" : submitText}</span>
                     </span>
                 </Button>
             </footer>
@@ -732,6 +792,35 @@ const creationModeItems: { mode: CreationMode; icon: ReactNode; label: string }[
 type CreationModeKey = CreationMode | "agent";
 
 const homeModeOptions: { mode: CreationModeKey; icon: ReactNode; label: string }[] = workspaceTeamId ? creationModeItems.filter((item) => item.mode === "text") : [...creationModeItems, { mode: "agent", icon: <Orbit />, label: "Agent" }];
+
+export function StudioModePicker({ active, onChange }: { active: CreationModeKey; onChange: (next: CreationModeKey) => void }) {
+    const current = homeModeOptions.find((item) => item.mode === active)!;
+    return (
+        <Dropdown
+            trigger={["click"]}
+            placement="bottomLeft"
+            classNames={{ root: "creation-mode-dropdown" }}
+            menu={{
+                selectable: true,
+                selectedKeys: [active],
+                items: homeModeOptions.map(({ mode, label, icon }) => ({
+                    key: mode,
+                    label,
+                    icon,
+                    onClick: () => {
+                        if (mode !== active) onChange(mode);
+                    },
+                })),
+            }}
+        >
+            <button type="button" aria-haspopup="menu" aria-label={`创作模式：${current.label}`} className="creation-chat-control studio-mode-picker">
+                {current.icon}
+                <span>{current.label}</span>
+                <ChevronDown aria-hidden />
+            </button>
+        </Dropdown>
+    );
+}
 
 export function CreationModeCard({
     mode,
@@ -821,24 +910,20 @@ function GenerationSettingsMenu(props: ComposerProps) {
     const mergedProfile = mergedImageCapabilityConfig(props.config, props.model || props.config.imageModel);
     const usesImageResolutionPicker = props.mode === "image" && supportsImageResolutionPresets(mergedProfile.size);
     const imageResolutionOptions = usesImageResolutionPicker ? buildImageResolutionOptions(mergedProfile.size.values) : [];
-    const ratios = props.videoProfile.ratios;
     const referenceImageSize = props.mode === "image" && mergedProfile.size.allowCustom ? props.referenceImageSize : undefined;
     const referenceImageSizeValue = referenceImageSize ? String(referenceImageSize.width) + "x" + String(referenceImageSize.height) : "";
     const referenceImageSizeLabel = referenceImageSize ? String(referenceImageSize.width) + " × " + String(referenceImageSize.height) : "";
     const referenceImageSizeSelected = Boolean(referenceImageSizeValue && props.ratio === referenceImageSizeValue);
-    const resolutions = props.mode === "video" ? props.videoProfile.resolutions.map((value) => ({ value: value.replace(/p$/i, ""), label: videoResolutionLabel(value) })) : resolutionOptions;
     const selectReferenceImageSize = () => {
         if (!referenceImageSizeValue) return;
         props.setRatio(referenceImageSizeValue);
     };
-    const videoResolutionSupported = props.mode === "video" && resolutions.length > 0;
     const imageSummary = [
         ...(mergedProfile.size.parameter !== "none" ? [referenceImageSizeSelected ? referenceImageSizeLabel : usesImageResolutionPicker ? formatImageResolutionSize(props.ratio, imageResolutionOptions) : props.ratio] : []),
         ...(props.imageProfile.quality.supported ? [qualityLabel] : []),
         ...(imageBatchLimit > 1 ? [props.count] : []),
     ].join(" · ");
-    const videoRatioSupported = props.mode === "video" && ratios.length > 0;
-    const summary = props.mode === "video" ? [...(videoRatioSupported ? [props.ratio] : []), ...(videoResolutionSupported ? [videoResolutionLabel(props.videoQuality)] : [])].join(" · ") : imageSummary;
+    const summary = imageSummary;
     const panel =
         props.mode === "image" && props.imageProfile.parameters ? (
             <div className="creation-parameter-menu max-h-[65vh] overflow-y-auto">
@@ -861,7 +946,7 @@ function GenerationSettingsMenu(props: ComposerProps) {
             </div>
         ) : (
             <div className="creation-parameter-menu">
-                {props.mode === "image" ? (
+                {
                     <ImageSizePicker
                         profile={mergedProfile}
                         size={props.ratio}
@@ -873,79 +958,52 @@ function GenerationSettingsMenu(props: ComposerProps) {
                             if (resolution) props.setImageResolution(resolution);
                         }}
                     />
-                ) : videoRatioSupported ? (
-                    <SettingSection title="画幅" value={props.ratio}>
-                        <div className="creation-choice-grid is-ratio">
-                            {ratios.map((value) => (
-                                <button key={value} type="button" aria-pressed={value === props.ratio} className={value === props.ratio ? "is-selected" : ""} onClick={() => props.setRatio(value)}>
-                                    <span className="creation-ratio-preview">
-                                        <span style={ratioPreviewStyle(value)} />
-                                    </span>
-                                    <span>{value}</span>
-                                </button>
-                            ))}
-                        </div>
-                    </SettingSection>
-                ) : null}
+                }
                 {props.mode === "image" && referenceImageSizeValue ? (
                     <button type="button" className="creation-custom-trigger" onClick={selectReferenceImageSize}>
                         使用参考图尺寸 · {referenceImageSizeLabel}
                     </button>
                 ) : null}
-                {props.mode === "video" ? (
-                    videoResolutionSupported ? (
-                        <SettingSection title="清晰度" value={videoResolutionLabel(props.videoQuality)}>
-                            <div className="creation-choice-grid is-resolution">
-                                {resolutions.map((option) => (
-                                    <button key={option.value} type="button" aria-pressed={option.value === props.videoQuality} className={option.value === props.videoQuality ? "is-selected" : ""} onClick={() => props.setVideoQuality(option.value)}>
-                                        {option.label}
+                <>
+                    {props.imageProfile.quality.supported && !imageResolutionUsesQuality(mergedProfile) ? (
+                        <ParameterSettingSection title={activeQualityOptions.some((item) => item.value === "1k" || item.value === "2k") ? "分辨率" : "图片质量"} value={qualityLabel}>
+                            <div className="creation-choice-grid is-quality">
+                                {activeQualityOptions.map((option) => (
+                                    <button key={option.value} type="button" aria-pressed={option.value === props.quality} className={option.value === props.quality ? "is-selected" : ""} onClick={() => props.setQuality(option.value)}>
+                                        <span>{option.label}</span>
+                                        <small>{option.description}</small>
                                     </button>
                                 ))}
                             </div>
-                        </SettingSection>
-                    ) : null
-                ) : (
-                    <>
-                        {props.imageProfile.quality.supported && !imageResolutionUsesQuality(mergedProfile) ? (
-                            <SettingSection title={activeQualityOptions.some((item) => item.value === "1k" || item.value === "2k") ? "分辨率" : "图片质量"} value={qualityLabel}>
-                                <div className="creation-choice-grid is-quality">
-                                    {activeQualityOptions.map((option) => (
-                                        <button key={option.value} type="button" aria-pressed={option.value === props.quality} className={option.value === props.quality ? "is-selected" : ""} onClick={() => props.setQuality(option.value)}>
-                                            <span>{option.label}</span>
-                                            <small>{option.description}</small>
-                                        </button>
-                                    ))}
+                        </ParameterSettingSection>
+                    ) : null}
+                    {imageBatchLimit > 1 ? (
+                        <ParameterSettingSection title="生成张数" value={`${props.count} 张`}>
+                            <div className="creation-parameter-content">
+                                <div className="creation-choice-grid is-count">
+                                    {countOptions
+                                        .filter((option) => Number(option) <= imageBatchLimit)
+                                        .map((option) => (
+                                            <button key={option} type="button" aria-pressed={option === props.count} className={option === props.count ? "is-selected" : ""} onClick={() => props.setCount(option)}>
+                                                {option}
+                                            </button>
+                                        ))}
                                 </div>
-                            </SettingSection>
-                        ) : null}
-                        {imageBatchLimit > 1 ? (
-                            <SettingSection title="生成张数" value={`${props.count} 张`}>
-                                <div className="creation-parameter-content">
-                                    <div className="creation-choice-grid is-count">
-                                        {countOptions
-                                            .filter((option) => Number(option) <= imageBatchLimit)
-                                            .map((option) => (
-                                                <button key={option} type="button" aria-pressed={option === props.count} className={option === props.count ? "is-selected" : ""} onClick={() => props.setCount(option)}>
-                                                    {option}
-                                                </button>
-                                            ))}
-                                    </div>
-                                    <label className="creation-custom-value">
-                                        <span>自定义</span>
-                                        <input
-                                            inputMode="numeric"
-                                            pattern="[0-9]*"
-                                            value={props.count}
-                                            onChange={(event) => props.setCount(String(Math.max(1, Math.min(imageBatchLimit, Number(event.target.value) || 1))))}
-                                            aria-label={`生成张数，范围 1 到 ${imageBatchLimit}`}
-                                        />
-                                        <em>张</em>
-                                    </label>
-                                </div>
-                            </SettingSection>
-                        ) : null}
-                    </>
-                )}
+                                <label className="creation-custom-value">
+                                    <span>自定义</span>
+                                    <input
+                                        inputMode="numeric"
+                                        pattern="[0-9]*"
+                                        value={props.count}
+                                        onChange={(event) => props.setCount(String(Math.max(1, Math.min(imageBatchLimit, Number(event.target.value) || 1))))}
+                                        aria-label={`生成张数，范围 1 到 ${imageBatchLimit}`}
+                                    />
+                                    <em>张</em>
+                                </label>
+                            </div>
+                        </ParameterSettingSection>
+                    ) : null}
+                </>
             </div>
         );
     return (
@@ -958,24 +1016,12 @@ function GenerationSettingsMenu(props: ComposerProps) {
             classNames={{ root: "creation-control-popover", container: "creation-control-popover-surface", content: "creation-control-popover-content" }}
             content={panel}
         >
-            <button type="button" className="creation-chat-control" aria-label={`生成设置：${summary}`}>
+            <button type="button" className="creation-chat-control is-settings" aria-label={`生成设置：${summary}`}>
                 <SlidersHorizontal />
                 <span>{summary}</span>
                 <ChevronDown className={open ? "is-open" : ""} />
             </button>
         </Popover>
-    );
-}
-
-function SettingSection({ title, value, children }: { title: string; value?: string; children: ReactNode }) {
-    return (
-        <section className="creation-parameter-section">
-            <header>
-                <h3>{title}</h3>
-                {value ? <span>{value}</span> : null}
-            </header>
-            {children}
-        </section>
     );
 }
 
@@ -987,83 +1033,4 @@ function ThinkingControl({ levels, value, resolvedLevel, onChange, disabled }: {
             <ThinkingLevelSlider levels={levels} value={value} resolvedLevel={resolvedLevel} onChange={onChange} disabled={disabled} />
         </div>
     );
-}
-
-function DurationMenu({ profile, seconds, onChange, protocol }: { profile: VideoCapabilityConfig; seconds: string; onChange: (value: string) => void; protocol?: string }) {
-    const [open, setOpen] = useState(false);
-    const value = Number(normalizeVideoValue(profile, { seconds }, protocol).seconds);
-    const presets = profile.duration.selection === "enum" ? videoDurationOptions(profile) : [];
-    const fallbackPreset = presets.length ? presets : [profile.duration.default];
-    const min = profile.duration.selection === "range" ? profile.duration.min || 1 : Math.min(...fallbackPreset);
-    const max = profile.duration.selection === "range" ? Math.max(min, profile.duration.max || min) : Math.max(...fallbackPreset);
-    const step = Math.max(1, profile.duration.step || 1);
-    const durationControl =
-        profile.duration.selection === "range" ? (
-            <>
-                <input className="h-8 w-full" style={{ accentColor: "var(--creation-text)" }} type="range" min={min} max={max} step={step} value={value} aria-label="视频时长（秒）" onChange={(event) => onChange(event.target.value)} />
-                <div className="flex justify-between px-0.5 text-[var(--fs-tiny)] text-[var(--creation-muted)]">
-                    <span>{min}s</span>
-                    <span>{max}s</span>
-                </div>
-                <label className="creation-custom-value is-duration">
-                    <span>自定义时长</span>
-                    <span className="creation-duration-custom-field">
-                        <input
-                            type="number"
-                            min={min}
-                            max={max}
-                            step={step}
-                            inputMode="numeric"
-                            value={seconds}
-                            onFocus={(event) => event.currentTarget.select()}
-                            onBlur={() => onChange(String(value))}
-                            onChange={(event) => onChange(event.target.value)}
-                            aria-label="自定义视频时长，单位秒"
-                        />
-                        <em>秒</em>
-                    </span>
-                </label>
-            </>
-        ) : (
-            <div className="creation-duration-choices">
-                {presets.map((item) => (
-                    <button key={item} type="button" className={item === value ? "is-selected" : ""} onClick={() => onChange(String(item))}>
-                        {item}s
-                    </button>
-                ))}
-            </div>
-        );
-    return (
-        <Popover
-            open={open}
-            onOpenChange={setOpen}
-            trigger="click"
-            placement="bottom"
-            arrow={false}
-            classNames={{ root: "creation-control-popover", container: "creation-control-popover-surface", content: "creation-control-popover-content" }}
-            content={
-                <div className="creation-duration-menu">
-                    <div className="creation-duration-heading">
-                        <span>时长</span>
-                        <strong>{value} 秒</strong>
-                    </div>
-                    {durationControl}
-                </div>
-            }
-        >
-            <button type="button" className="creation-chat-control is-duration" aria-label={`视频时长：${value}秒`}>
-                <Clock3 />
-                <span>{value}s</span>
-                <ChevronDown className={open ? "is-open" : ""} />
-            </button>
-        </Popover>
-    );
-}
-
-function ratioPreviewStyle(value: string) {
-    const [width, height] = value.replace("x", ":").split(":").map(Number);
-    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return { width: 10, height: 10 };
-    // 画幅容器的可用空间是 14×10；同时计算宽高，避免 CSS 的 max-width/max-height 把宽银幕比例压扁。
-    const scale = Math.min(14 / width, 10 / height);
-    return { width: Math.max(4, Math.round(width * scale)), height: Math.max(4, Math.round(height * scale)) };
 }

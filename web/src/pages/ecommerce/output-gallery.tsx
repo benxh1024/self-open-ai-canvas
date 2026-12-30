@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
-import { Button, Checkbox, Typography } from "antd";
-import { ArrowDownToLine, Clapperboard, Image as ImageIcon, RotateCcw, Trash2 } from "lucide-react";
+import { Button, Checkbox } from "antd";
+import { ArrowDownToLine, Clapperboard, RotateCcw, Trash2 } from "lucide-react";
 import { AppModal } from "@/components/ui/product/app-modal/app-modal";
 import type { GenerationTask } from "@/services/api/task-center";
 import type { EcommerceDraft, EcommercePlan, EcommercePlanImage } from "@/services/api/ecommerce";
@@ -169,11 +169,13 @@ export function EcommerceOutputGallery({
                 {!images.length ? (
                     stageActive ? null : (
                         <div className="commerce-output-empty" role="status">
-                            <span className="commerce-output-empty-mark" aria-hidden="true">
-                                <ImageIcon size={22} strokeWidth={1.6} />
-                            </span>
+                            <div className="commerce-output-samples" aria-hidden="true">
+                                <span />
+                                <span />
+                                <span />
+                            </div>
                             <strong>这一轮的方案和作品会出现在这里</strong>
-                            <span>{nextStep || "在右侧选好场景、添加商品图，再描述想要的画面。"}</span>
+                            <span>{nextStep || "选好场景、添加商品图，再描述想要的画面。"}</span>
                         </div>
                     )
                 ) : (
@@ -208,12 +210,22 @@ export function EcommerceOutputGallery({
                 )}
             </div>
             {preview ? (
-                <AppModal open onCancel={() => setPreview(null)} footer={null} width="min(1120px, calc(100vw - 32px))" title={`${String(preview.index + 1).padStart(2, "0")} · ${labelOf(imageTypes, preview.image.imageType)}`}>
+                <AppModal open centered onCancel={() => setPreview(null)} footer={null} width="min(1120px, calc(100vw - 32px))" title={`${String(preview.index + 1).padStart(2, "0")} · ${labelOf(imageTypes, preview.image.imageType)}`}>
                     <div className="commerce-output-preview">
                         <CommerceResultImage ratio={commerceCanvasAspect(preview.image.ratio)} src={preview.src || ""} alt={`第 ${preview.index + 1} 张商品图片预览`} />
-                        <section>
-                            {preview.image.copy ? <p>{preview.image.copy}</p> : null}
-                            <Typography.Text type="secondary">{preview.image.prompt}</Typography.Text>
+                        <div className="commerce-output-preview-details">
+                            {preview.image.copy ? (
+                                <section className="commerce-output-preview-copy">
+                                    <h3>商品文案</h3>
+                                    <p>{preview.image.copy}</p>
+                                </section>
+                            ) : null}
+                            <section className="commerce-output-preview-prompt">
+                                <h3>生成提示词</h3>
+                                <div role="region" aria-label="生成提示词" tabIndex={0}>
+                                    {preview.image.prompt}
+                                </div>
+                            </section>
                             <dl>
                                 <div>
                                     <dt>用途</dt>
@@ -231,11 +243,11 @@ export function EcommerceOutputGallery({
                                 </div>
                             </dl>
                             {preview.assetId ? (
-                                <Button type="primary" icon={<ArrowDownToLine size={14} />} onClick={() => onDownload({ image: preview.image, index: preview.index, assetId: preview.assetId!, resourceId: preview.resourceId })}>
+                                <Button type="primary" block size="large" icon={<ArrowDownToLine size={16} />} onClick={() => onDownload({ image: preview.image, index: preview.index, assetId: preview.assetId!, resourceId: preview.resourceId })}>
                                     下载原图
                                 </Button>
                             ) : null}
-                        </section>
+                        </div>
                     </div>
                 </AppModal>
             ) : null}

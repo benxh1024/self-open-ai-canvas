@@ -3,6 +3,8 @@
   "root": true,
   "defaultOpen": true,
   "pages": [
+    "architecture",
+    "coding-standards",
     "local-development",
     "operations-deployment",
     "canvas-agent-appearance",
@@ -19,6 +21,7 @@
     "task-runtime-stability",
     "newapi-channel-2",
     "bailian-minimax-video",
+    "bailian-happywan-video",
     "minimax-h3-image",
     "minimax-speech",
     "evolink-seed-audio",

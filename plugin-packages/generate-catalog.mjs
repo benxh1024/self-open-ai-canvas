@@ -3,10 +3,12 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { packageDirectories } from "./package-directories.mjs";
+import { dashscopeHappywanVideoSpec } from "./dashscope-happywan-video/protocol.mjs";
 import { klingV4Spec } from "./kling-v4-official/protocol.mjs";
 import { manchuangSeedanceSpec } from "./manchuang-seedance/protocol.mjs";
 import { videoOrderSpec } from "./video-order-v1/protocol.mjs";
 import { naonaoVideoSpec } from "./naonao/protocol.mjs";
+import { seedanceV2GatewaySpec } from "./seedance-v2-gateway/protocol.mjs";
 
 const root = dirname(fileURLToPath(import.meta.url));
 const scopes = ["admin.system-channel", "user.custom-channel", "canvas", "creation", "agent"];
@@ -98,9 +100,11 @@ function add(spec) {
 }
 
 add(klingV4Spec({ ref, omit, coalesce, addNumbers, multiply, map, filter, eq, ne, gt, gte, lte, and, len, trim, at, conditional, first, sorted }));
+add(dashscopeHappywanVideoSpec({ ref, omit, coalesce, map, filter, eq, ne, gt, gte, lte, and, len, trim, lower, at, conditional, sorted, bearer, jsonCreate, asyncResponse }));
 add(manchuangSeedanceSpec({ ref, omit, coalesce, map, filter, eq, gt, len, trim, sorted, bearer, jsonCreate, asyncResponse }));
 add(videoOrderSpec({ ref, omit, coalesce, map, filter, eq, gt, gte, lte, and, len, trim, conditional, sorted, bearer, jsonCreate }));
 add(naonaoVideoSpec({ ref, omit, coalesce, map, filter, eq, gt, lte, len, conditional, sorted, bearer, jsonCreate, asyncResponse }));
+add(seedanceV2GatewaySpec({ ref, omit, coalesce, map, filter, eq, gt, gte, lte, and, len, trim, lower, conditional, sorted, bearer, jsonCreate }));
 
 add({
   id: "openai-images", providerId: "openai-image", name: "OpenAI Images", vendor: "OpenAI", capability: "image",
@@ -411,56 +415,96 @@ add({
   response: arkSeedanceResponse
 });
 
-// Gemini imageConfig.imageSize 只接受 1K/2K/4K；画布统一层用 1k/2k/4k 或 low/medium/high。
-const geminiImageSize = omit({
-  $coalesce: [
-    {
-      $switch: {
-        cases: [
-          { when: { $in: [lower(ref("request.quality")), ["1k", "low"]] }, then: "1K" },
-          { when: { $in: [lower(ref("request.quality")), ["2k", "medium"]] }, then: "2K" },
-          { when: { $in: [lower(ref("request.quality")), ["4k", "high"]] }, then: "4K" }
-        ],
-        default: null
-      }
-    },
-    {
-      $switch: {
-        cases: [
-          { when: { $in: [lower(ref("request.resolution")), ["1k", "low"]] }, then: "1K" },
-          { when: { $in: [lower(ref("request.resolution")), ["2k", "medium"]] }, then: "2K" },
-          { when: { $in: [lower(ref("request.resolution")), ["4k", "high"]] }, then: "4K" }
-        ],
-        default: null
-      }
-    }
-  ]
+const geminiLayeredGeneration = eq(ref("request.operation"), "layered_generation");
+const geminiInteractions = eq(ref("request.extra.imageInteractions"), true);
+const geminiGeneratePath = "/v1beta/models/{{model}}:generateContent";
+const geminiSizeTier = (value) => ({
+  $switch: {
+    cases: [
+      { when: { $in: [lower(value), ["1k", "low"]] }, then: "1K" },
+      { when: { $in: [lower(value), ["2k", "medium"]] }, then: "2K" },
+      { when: { $in: [lower(value), ["4k", "high"]] }, then: "4K" }
+    ],
+    default: null
+  }
 });
+const geminiImageSize = omit(coalesce(geminiSizeTier(ref("request.quality")), geminiSizeTier(ref("request.resolution"))));
+const geminiInteractionsBody = {
+  model: ref("request.model"),
+  input: { $concatArrays: [
+    map(ref("request.images"), "media", conditional(ref("media.dataUrl"),
+      { type: "image", mime_type: { $dataMime: ref("media.dataUrl") }, data: { $dataPayload: ref("media.dataUrl") } },
+      { type: "image", mime_type: omit(ref("media.mimeType")), uri: ref("media.url") }
+    )),
+    [{ type: "text", text: ref("request.prompt") }]
+  ] },
+  system_instruction: omit(ref("request.instructions")),
+  generation_config: omit({
+    thinking_level: conditional(geminiLayeredGeneration, "high"),
+    temperature: omit(ref("request.providerOptions.gemini-image.temperature")),
+    seed: omit(ref("request.providerOptions.gemini-image.seed"))
+  }),
+  response_format: {
+    type: "image", aspect_ratio: omit(conditional(ne(ref("request.aspectRatio"), "auto"), ref("request.aspectRatio"))),
+    image_size: geminiImageSize, mime_type: "image/png"
+  }
+};
+const geminiOutputParts = {
+  $flatMap: {
+    from: filter(ref("response.steps"), "step", eq(ref("step.type"), "model_output")),
+    as: "step", in: ref("step.content")
+  }
+};
+const geminiPartsOfType = (type) => filter(geminiOutputParts, "part", eq(ref("part.type"), type));
 
 add({
   id: "google-gemini-image", providerId: "gemini-image", name: "Google Gemini Image", vendor: "Google", capability: "image",
-  baseUrl: "https://generativelanguage.googleapis.com", auth: { type: "google-api-key", field: "apiKey" }, params: imageParams,
-  notes: "imageSize 只映射 1K/2K/4K；未知质量值（如视频清晰度 720）必须省略。多图输出由宿主按次创建，不映射 candidateCount。",
-  create: jsonCreate("/v1beta/models/{{model}}:generateContent", {
+  version: "2.2.0",
+  baseUrl: "https://generativelanguage.googleapis.com", auth: { type: "google-api-key", field: "apiKey" },
+  params: [...imageParams, ["extra.imageInteractions", "boolean", false, "POST /v1beta/interactions", "由渠道模型的 image.interactions.supported 决定，默认关闭。"]],
+  imageParameters: [
+    { name: "size", label: "画幅比例", type: "string", binding: "aspectRatio", encoding: "ratio", values: ["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"], default: "1:1" },
+    { name: "imageResolution", label: "分辨率", type: "string", binding: "resolution", values: ["1k", "2k", "4k"], default: "1k", pricing: true },
+    { name: "count", label: "生成数量", type: "integer", binding: "imageCount", min: 1, max: 1, step: 1, default: 1 },
+    { name: "seed", label: "随机种子", type: "integer", binding: "providerOptions.gemini-image.seed", enabled: false },
+    { name: "temperature", label: "随机程度", type: "number", binding: "providerOptions.gemini-image.temperature", min: 0, max: 2, enabled: false }
+  ],
+  notes: "开启渠道模型的 Interactions 协议后，插件将模型 ID 原样写入 POST /v1beta/interactions 的 model 字段，按顺序读取 steps 中所有 model_output 的图片和文字。关闭时使用 generateContent。分层生成独立开启，一次请求返回多张 PNG。分辨率优先使用可识别的质量档位，再读取分辨率设置，仅映射 1K/2K/4K。",
+  create: jsonCreate(geminiGeneratePath, conditional(geminiInteractions, geminiInteractionsBody, {
     contents: [{ role: "user", parts: { $concatArrays: [
       [{ text: ref("request.prompt") }],
       map(ref("request.images"), "media", conditional(ref("media.dataUrl"), { inlineData: { mimeType: { $dataMime: ref("media.dataUrl") }, data: { $dataPayload: ref("media.dataUrl") } } }, { fileData: { mimeType: omit(ref("media.mimeType")), fileUri: ref("media.url") } }))
     ] } }],
     generationConfig: {
       responseModalities: coalesce(ref("request.providerOptions.gemini-image.responseModalities"), ["TEXT", "IMAGE"]),
-      imageConfig: { aspectRatio: omit(ref("request.aspectRatio")), imageSize: geminiImageSize },
+      imageConfig: {
+        aspectRatio: omit(ref("request.aspectRatio")),
+        imageSize: geminiImageSize,
+        imageOutputOptions: omit(conditional(geminiLayeredGeneration, { mimeType: "image/png" }))
+      },
+      thinkingConfig: omit(conditional(geminiLayeredGeneration, { thinkingLevel: "HIGH", includeThoughts: false })),
       temperature: omit(ref("request.providerOptions.gemini-image.temperature")), topP: omit(ref("request.providerOptions.gemini-image.topP")), topK: omit(ref("request.providerOptions.gemini-image.topK")), seed: omit(ref("request.providerOptions.gemini-image.seed"))
     },
     safetySettings: omit(ref("request.providerOptions.gemini-image.safetySettings")),
     systemInstruction: omit(coalesce(ref("request.providerOptions.gemini-image.systemInstruction"), conditional(ref("request.instructions"), { parts: [{ text: ref("request.instructions") }] }, null)))
+  }), {
+    pathTemplate: conditional(geminiInteractions, "/v1beta/interactions", geminiGeneratePath),
+    headers: { "Api-Revision": conditional(geminiInteractions, "2026-05-20") }
   }),
   response: {
-    status: "succeeded",
-    images: map(filter(ref("response.candidates.0.content.parts"), "part", { $or: [ref("part.inlineData"), ref("part.inline_data")] }), "part", {
-      dataUrl: { $concat: ["data:", coalesce(ref("part.inlineData.mimeType"), ref("part.inline_data.mime_type"), "image/png"), ";base64,", coalesce(ref("part.inlineData.data"), ref("part.inline_data.data"))] }
-    }),
-    text: map(filter(ref("response.candidates.0.content.parts"), "part", ref("part.text")), "part", ref("part.text")),
-    usage: ref("response.usageMetadata"), errorPaths: ["error.code"], messagePaths: ["error.message"]
+    status: conditional(geminiInteractions, ref("response.status"), "succeeded"),
+    images: conditional(geminiInteractions,
+      map(geminiPartsOfType("image"), "part", { dataUrl: ref("part.data"), mimeType: ref("part.mime_type"), url: ref("part.uri") }),
+      map(filter(ref("response.candidates.0.content.parts"), "part", and({ $or: [ref("part.inlineData"), ref("part.inline_data")] }, ne(ref("part.thought"), true))), "part", {
+        dataUrl: { $concat: ["data:", coalesce(ref("part.inlineData.mimeType"), ref("part.inline_data.mime_type"), "image/png"), ";base64,", coalesce(ref("part.inlineData.data"), ref("part.inline_data.data"))] }
+      })
+    ),
+    text: conditional(geminiInteractions,
+      map(geminiPartsOfType("text"), "part", ref("part.text")),
+      map(filter(ref("response.candidates.0.content.parts"), "part", and(ref("part.text"), ne(ref("part.thought"), true))), "part", ref("part.text"))
+    ),
+    usage: conditional(geminiInteractions, ref("response.usage"), ref("response.usageMetadata")),
+    errorPaths: ["error.code"], messagePaths: ["error.message"]
   }
 });
 
@@ -865,6 +909,158 @@ add({
     message: coalesce(ref("response.task.reason"), ref("response.error.message"), ref("response.message"), ref("response.fail_reason")),
     videos: coalesce(ref("response.videos"), ref("response.video_url"), ref("response.videoUrl"), ref("response.result_url"), ref("response.url"), ref("response.data.video_url"), ref("response.output.url"))
   })
+});
+
+// Atlas Cloud 图片/视频共用异步任务接口：POST 创建、GET /api/v1/model/prediction/{id} 查询，成功后 data.outputs 为结果 URL 数组。
+// 各模型的专属字段（如 ratio、reference_videos）通过 providerOptions.<id>.body 合并进请求体。
+const atlascloudResponse = (kind) => asyncResponse(kind, {
+  taskId: coalesce(ref("response.data.id"), ref("taskId")),
+  status: coalesce(ref("response.data.status"), "pending"),
+  message: coalesce(ref("response.data.error"), ref("response.message")),
+  [kind + "s"]: ref("response.data.outputs")
+});
+
+add({
+  id: "atlascloud-video", providerId: "atlascloud-video", name: "Atlas Cloud Video", vendor: "Atlas Cloud", capability: "video",
+  baseUrl: "https://api.atlascloud.ai", auth: bearer, params: videoParams, requiresPublicMediaUrls: true,
+  create: jsonCreate("/api/v1/model/generateVideo", {
+    $merge: [{
+      model: ref("request.model"), prompt: ref("request.prompt"),
+      image: omit(firstMediaFieldWithRoles("request.images", ["first_frame", ""], "value")),
+      last_image: omit(firstMediaFieldWithRoles("request.images", ["last_frame"], "value")),
+      reference_images: omit(map(mediaWithRoles("request.images", ["reference_image"]), "media", ref("media.value"))),
+      duration: omit(ref("request.duration")), aspect_ratio: omit(ref("request.aspectRatio")), resolution: omit(ref("request.resolution")),
+      generate_audio: omit(ref("request.generateAudio"))
+    }, coalesce(ref("request.providerOptions.atlascloud-video.body"), {})]
+  }),
+  poll: { method: "GET", path: "/api/v1/model/prediction/{{taskId}}" },
+  response: atlascloudResponse("video")
+});
+
+add({
+  id: "atlascloud-image", providerId: "atlascloud-image", name: "Atlas Cloud Image", vendor: "Atlas Cloud", capability: "image",
+  baseUrl: "https://api.atlascloud.ai", auth: bearer, params: imageParams, requiresPublicMediaUrls: true,
+  create: jsonCreate("/api/v1/model/generateImage", {
+    $merge: [{
+      model: ref("request.model"), prompt: ref("request.prompt"),
+      images: omit(map(sorted(ref("request.images")), "media", ref("media.value"))),
+      aspect_ratio: omit(ref("request.aspectRatio")), resolution: omit(ref("request.resolution")), quality: omit(ref("request.quality"))
+    }, coalesce(ref("request.providerOptions.atlascloud-image.body"), {})]
+  }),
+  poll: { method: "GET", path: "/api/v1/model/prediction/{{taskId}}" },
+  response: atlascloudResponse("image")
+});
+
+// Magic Hour 图片/视频：POST 创建返回 id，GET /v1/{video|image}-projects/{id} 查询，完成后 downloads[].url 为结果地址。
+// 创建接口按 Idempotency-Key 去重，24 小时内同一键返回原任务，不会重复扣费。
+const magicHourResponse = (kind) => asyncResponse(kind, {
+  taskId: coalesce(ref("response.id"), ref("taskId")),
+  status: conditional({ $in: [ref("response.status"), ["draft", "rendering"]] }, "processing", coalesce(ref("response.status"), "pending")),
+  message: coalesce(ref("response.error.message"), ref("response.message")),
+  [kind + "s"]: conditional(eq(ref("response.status"), "complete"), map(ref("response.downloads"), "item", ref("item.url")))
+});
+const magicHourHeaders = { headers: { "Idempotency-Key": ref("request.extra.idempotencyKey") } };
+const magicHourFrames = mediaWithRoles("request.images", ["first_frame", ""]);
+const magicHourTailFrames = mediaWithRoles("request.images", ["last_frame"]);
+const magicHourHasFrame = gt(len(magicHourFrames), 0);
+const magicHourHasImages = gt(len(ref("request.images")), 0);
+
+add({
+  id: "magic-hour-video", version: "2.0.1", providerId: "magic-hour-video", name: "Magic Hour Video", vendor: "Magic Hour", capability: "video",
+  baseUrl: "https://api.magichour.ai", auth: bearer, params: videoParams.filter(([name]) => !["videos", "audios", "watermark"].includes(name)),
+  requiresPublicMediaUrls: true, idempotentCreate: true,
+  notes: "API Key 在 https://magichour.ai/developer 创建，接口文档见 https://docs.magichour.ai/api-reference。有首帧时走 /v1/image-to-video，画幅由首帧决定，不发送 aspect_ratio；无首帧时走 /v1/text-to-video。model 可填 default，由 Magic Hour 按账户选择模型。图片必须是公网可访问且路径带扩展名的 URL。当前 profile 不支持角色参考图、参考视频和参考音频。",
+  validations: [
+    { assert: eq(len(filter(ref("request.images"), "media", { $not: { $in: [ref("media.role"), ["first_frame", "last_frame", ""]] } })), 0), message: "Magic Hour Video 当前 profile 只支持首帧和尾帧，不支持角色参考图" },
+    { assert: and(eq(len(ref("request.videos")), 0), eq(len(ref("request.audios")), 0)), message: "Magic Hour Video 当前 profile 不支持参考视频和参考音频" },
+    { assert: lte(len(magicHourFrames), 1), message: "Magic Hour Video 只支持一张首帧图片" },
+    { assert: lte(len(magicHourTailFrames), 1), message: "Magic Hour Video 只支持一张尾帧图片" },
+    { assert: { $or: [magicHourHasFrame, eq(len(magicHourTailFrames), 0)] }, message: "Magic Hour Video 使用尾帧时必须同时提供首帧" }
+  ],
+  create: jsonCreate("/v1/text-to-video", {
+    $merge: [{
+      model: ref("request.model"),
+      end_seconds: conditional(gt(ref("request.duration"), 0), ref("request.duration"), 5),
+      resolution: omit(lower(trim(ref("request.resolution")))),
+      audio: omit(ref("request.generateAudio")),
+      style: { prompt: ref("request.prompt") },
+      aspect_ratio: omit(conditional(magicHourHasFrame, null, ref("request.aspectRatio"))),
+      assets: omit(conditional(magicHourHasFrame, {
+        image_file_path: firstMediaFieldWithRoles("request.images", ["first_frame", ""], "value"),
+        end_image_file_path: omit(firstMediaFieldWithRoles("request.images", ["last_frame"], "value"))
+      }))
+    }, coalesce(ref("request.providerOptions.magic-hour-video.body"), {})]
+  }, { ...magicHourHeaders, pathTemplate: conditional(magicHourHasFrame, "/v1/image-to-video", "/v1/text-to-video") }),
+  poll: { method: "GET", path: "/v1/video-projects/{{taskId}}" },
+  response: magicHourResponse("video")
+});
+
+add({
+  id: "magic-hour-image", providerId: "magic-hour-image", name: "Magic Hour Image", vendor: "Magic Hour", capability: "image",
+  baseUrl: "https://api.magichour.ai", auth: bearer, params: imageParams.filter(([name]) => name !== "quality"),
+  requiresPublicMediaUrls: true, idempotentCreate: true,
+  imageParameters: [
+    { name: "size", label: "画幅比例", type: "string", binding: "aspectRatio", encoding: "ratio", values: ["1:1", "16:9", "9:16"], default: "1:1" },
+    { name: "imageResolution", label: "分辨率", type: "string", binding: "resolution", values: ["640px", "1k", "2k", "4k"], default: "1k", pricing: true },
+    { name: "count", label: "生成数量", type: "integer", binding: "imageCount", min: 1, max: 4, step: 1, default: 1 }
+  ],
+  notes: "API Key 在 https://magichour.ai/developer 创建，接口文档见 https://docs.magichour.ai/api-reference。无参考图走 /v1/ai-image-generator；有参考图走 /v1/ai-image-editor，编辑接口的输出数量只接受 1、4、9、16。model 可填 default，由 Magic Hour 按账户选择模型；各模型支持的分辨率不同。参考图必须是公网可访问且路径带扩展名的 URL。当前 profile 不支持蒙版。",
+  validations: [
+    { assert: eq(len(filter(ref("request.images"), "media", eq(ref("media.role"), "mask"))), 0), message: "Magic Hour Image 当前 profile 不支持蒙版" },
+    { assert: { $or: [{ $not: magicHourHasImages }, { $in: [ref("request.imageCount"), [0, 1, 4, 9, 16]] }] }, message: "Magic Hour Image 使用参考图时，输出数量只支持 1、4、9、16" }
+  ],
+  create: jsonCreate("/v1/ai-image-generator", {
+    $merge: [{
+      model: ref("request.model"),
+      image_count: conditional(gt(ref("request.imageCount"), 0), ref("request.imageCount"), 1),
+      aspect_ratio: omit(ref("request.aspectRatio")),
+      resolution: omit(lower(trim(ref("request.resolution")))),
+      style: { prompt: ref("request.prompt") },
+      assets: omit(conditional(magicHourHasImages, { image_file_paths: map(sorted(ref("request.images")), "media", ref("media.value")) }))
+    }, coalesce(ref("request.providerOptions.magic-hour-image.body"), {})]
+  }, { ...magicHourHeaders, pathTemplate: conditional(magicHourHasImages, "/v1/ai-image-editor", "/v1/ai-image-generator") }),
+  poll: { method: "GET", path: "/v1/image-projects/{{taskId}}" },
+  response: magicHourResponse("image")
+});
+
+const looplingFrames = mediaWithRoles("request.images", ["first_frame", "last_frame"]);
+const looplingFrame = (role) => firstMediaFieldWithRoles("request.images", [role], "uploadId");
+const looplingReferenceImages = filter(sorted(ref("request.images")), "media", { $not: { $in: [ref("media.role"), ["first_frame", "last_frame"]] } });
+const looplingUploadIDs = (items) => omit(map(items, "media", ref("media.uploadId")));
+// 这些型号的成片始终带声音，传 false 会被上游拒绝。
+const looplingAlwaysSound = { $in: [ref("request.model"), ["kling-4.5", "magi-2", "omni-1.2-flash"]] };
+
+add({
+  id: "loopling-video", version: "1.0.0", providerId: "loopling-video", name: "loopling 视频", vendor: "loopling", capability: "video",
+  videoReferences: numberedImages("legacy-reference-image-urls"),
+  description: "loopling /v1 视频协议：素材先上传换取文件 ID，再提交异步任务并分离式回查。",
+  readmeIntro: "对接 [loopling](https://loopling.ai/developers?lang=zh) 的 `/v1` 视频接口，API Key 在[密钥页面](https://loopling.ai/developers/keys?lang=zh)创建，费用由 Key 所属账户承担。",
+  notes: "素材先以 multipart 字段 file 上传到 `POST /v1/files`（单图 20 MiB、单视频 200 MiB、单音频 100 MiB，在用户的 loopling 账户里保留到用户自己删除），请求体只引用返回的文件 ID。首尾帧与参考素材（图、视频、音频）不能在同一任务混用；尾帧必须搭配首帧。画幅 adaptive 取自首帧，部分模型没有首帧时会拒绝。omni-1.2-flash、kling-4.5、magi-2 始终带声音，“生成声音”开关对它们不起作用。结果链接 7 天后失效，由宿主立即转存。取消只在任务交给模型之前有效，之后上游返回 409，任务会继续并在成功后计费。请求体固定附带 `metadata: {\"client\": \"open-ai-canvas\"}`，只标明请求来自本项目，不含用户信息。",
+  baseUrl: "https://loopling.ai", auth: bearer, params: videoParams.filter(([name]) => !["watermark", "providerOptions"].includes(name)),
+  detachedPolling: true, idempotentCreate: true,
+  validations: [
+    { assert: { $or: [eq(len(looplingFrames), 0), eq(len(looplingFrames), len(ref("request.inputs")))] }, message: "loopling 的首尾帧不能与参考图片、视频或音频混用" }
+  ],
+  upload: {
+    kinds: ["image", "video", "audio"], method: "POST", path: "/v1/files", contentType: "multipart/form-data",
+    files: [{ name: "file", source: ref("media.value"), filename: coalesce(ref("media.name"), "reference"), mimeType: ref("media.mimeType") }],
+    id: ref("response.id")
+  },
+  create: jsonCreate("/v1/video/generations", {
+    model: ref("request.model"), prompt: ref("request.prompt"),
+    // adaptive 只有首帧时才有依据；没有首帧就省略画幅，由上游按 16:9 处理，不让部分型号拒绝。
+    duration: omit(ref("request.duration")), resolution: omit(ref("request.resolution")),
+    aspect_ratio: omit(conditional(and(eq(ref("request.aspectRatio"), "adaptive"), eq(len(looplingFrames), 0)), null, ref("request.aspectRatio"))),
+    generate_audio: { $or: [ref("request.generateAudio"), looplingAlwaysSound] },
+    first_frame_url: omit(looplingFrame("first_frame")), last_frame_url: omit(looplingFrame("last_frame")),
+    reference_image_urls: looplingUploadIDs(looplingReferenceImages),
+    reference_video_urls: looplingUploadIDs(sorted(ref("request.videos"))),
+    reference_audio_urls: looplingUploadIDs(sorted(ref("request.audios"))),
+    metadata: { client: "open-ai-canvas" }
+  }, { headers: { "Idempotency-Key": ref("request.extra.idempotencyKey") } }),
+  poll: { method: "GET", path: "/v1/video/generations/{{taskId}}" },
+  cancel: { method: "POST", path: "/v1/video/generations/{{taskId}}/cancel" },
+  response: asyncResponse("video", { videos: ref("response.video.url") })
 });
 
 add({

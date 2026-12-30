@@ -80,6 +80,7 @@ export const deDE: Messages = {
             settings: "Einstellungen",
             toolboxImage: "Bildgenerierung",
             toolboxVideo: "Videogenerierung",
+            mediaParse: "Medien extrahieren",
         },
     },
     shell: {
@@ -133,6 +134,15 @@ export const deDE: Messages = {
         },
     },
     auth: {
+        phone: {
+            bind: "Telefonnummer verknüpfen",
+            change: "Telefonnummer ändern",
+            unbound: "Keine Telefonnummer verknüpft",
+            saved: "Telefonnummer bestätigt und gespeichert",
+            failed: "Telefonnummer konnte nicht gespeichert werden",
+            cancel: "Abbrechen",
+            setPasswordFirst: "Bestätige deine Identität mit der ursprünglichen Anmeldemethode und lege oben ein Passwort fest.",
+        },
         wechat: {
             completeTitle: "WeChat-Registrierung abschließen",
             newAccount: "Schließen Sie die Registrierung ab. Mit einem bestehenden Konto melden Sie sich zuerst an und verknüpfen WeChat in den Kontoeinstellungen.",
@@ -152,7 +162,7 @@ export const deDE: Messages = {
             loginTitle: "Willkommen bei {{brand}}",
             registerTitle: "{{brand}}-Konto erstellen",
             recoveryTitle: "Passwort zurücksetzen",
-            recoveryDescription: "Bestätige die E-Mail deines Kontos und lege ein neues Passwort fest.",
+            recoveryDescription: "Bestätige deine verknüpften Kontaktdaten und lege ein neues Passwort fest.",
             dialogLabel: "Anmelden oder registrieren",
             tagline: "KI-gestütztes Studio für Film und Kurzserien",
             features: {
@@ -208,6 +218,9 @@ export const deDE: Messages = {
             displayNamePlaceholder: "Anzeigename (optional)",
             emailOptional: "E-Mail (optional)",
             emailPlaceholder: "E-Mail (optional), für Anmeldung und Sicherheit",
+            referralCode: "Empfehlungscode (optional)",
+            referralCodePlaceholder: "Empfehlungscode (optional, 8 Zeichen)",
+            referralCodeInvalidHint: "Der Empfehlungscode muss 8 Buchstaben oder Ziffern enthalten (ohne I, L, O, 0, 1). Die Registrierung ist trotzdem möglich, jedoch ohne Zuordnung.",
             method: "Bestätigungsmethode",
             password: "Passwort",
             passwordPlaceholder: "Passwort (mind. 8 Zeichen)",
@@ -303,7 +316,7 @@ export const deDE: Messages = {
             title: "Präferenzen",
             description: "Lege Darstellung, Sprache und Fertig-Hinweise sowie die Standards für neue Generierungen fest.",
             interface: "Darstellung & Sprache",
-            interfaceDescription: "Ändert nur die Anzeige auf diesem Gerät.",
+            interfaceDescription: "Das Aussehen des Assistenten wird mit deinem Konto synchronisiert. Design und Sprache werden auf diesem Gerät gespeichert.",
             theme: "Design",
             themeLight: "Hell",
             themeDark: "Dunkel",

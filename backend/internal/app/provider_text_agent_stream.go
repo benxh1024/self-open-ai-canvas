@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"yingce/backend/internal/eventstream"
+	"yingce/backend/internal/model"
 )
 
 func postStreamingAgent(ctx context.Context, config providerConfig, path string, body map[string]interface{}, protocol string, onDelta func(string), onReasoning ...func(string)) (map[string]interface{}, error) {
@@ -24,7 +25,7 @@ func postStreamingAgent(ctx context.Context, config providerConfig, path string,
 		}
 	}
 	newParser := func() *streamingAgentParser {
-		parser := newStreamingAgentParser(protocol, onDelta)
+		parser := newStreamingAgentRequestParser(protocol, body, onDelta)
 		if len(onReasoning) > 0 {
 			parser.emitReasoning = onReasoning[0]
 		}
@@ -68,6 +69,7 @@ type streamingAgentParser struct {
 	toolCallByID  map[string]int
 	completed     map[string]interface{}
 	terminal      bool
+	diagnostic    model.AgentToolStreamDiagnostic
 	err           error
 	emit          func(string)
 	emitReasoning func(string)
@@ -77,6 +79,32 @@ type streamingAgentParser struct {
 
 func newStreamingAgentParser(protocol string, emit func(string)) *streamingAgentParser {
 	return &streamingAgentParser{protocol: protocol, toolCalls: map[int]*streamingAgentToolCall{}, toolCallByID: map[string]int{}, emit: emit}
+}
+
+func newStreamingAgentRequestParser(protocol string, body map[string]any, emit func(string)) *streamingAgentParser {
+	parser := newStreamingAgentParser(protocol, emit)
+	for _, field := range []string{"max_completion_tokens", "max_tokens", "max_output_tokens"} {
+		if limit := intFromAny(body[field]); limit > 0 {
+			parser.diagnostic.MaxOutputTokens = limit
+			break
+		}
+	}
+	return parser
+}
+
+const agentToolStreamOutputLimit = "output_limit"
+
+type agentToolStreamError struct {
+	error
+	diagnostic model.AgentToolStreamDiagnostic
+}
+
+func (e *agentToolStreamError) Unwrap() error { return e.error }
+
+func (p *streamingAgentParser) streamFailure(failure string, cause error) error {
+	diagnostic := p.diagnostic
+	diagnostic.Failure = failure
+	return &agentToolStreamError{error: cause, diagnostic: diagnostic}
 }
 
 func (p *streamingAgentParser) consume(mimeType string, chunk []byte) {
@@ -122,7 +150,7 @@ func (p *streamingAgentParser) consumeEvent(eventName, data string) {
 }
 
 func (p *streamingAgentParser) consumeResponsesEvent(eventName string, payload map[string]interface{}) {
-	eventType := firstNonEmptyString(strings.TrimSpace(eventName), stringField(payload, "type"))
+	eventType := firstNonEmpty(strings.TrimSpace(eventName), stringField(payload, "type"))
 	switch eventType {
 	case "response.output_text.delta", "output_text.delta":
 		p.appendText(stringField(payload, "delta"))
@@ -142,7 +170,7 @@ func (p *streamingAgentParser) consumeResponsesEvent(eventName string, payload m
 		item, _ := payload["item"].(map[string]interface{})
 		if stringField(item, "type") == "function_call" {
 			index := intField(payload, "output_index", len(p.toolCalls))
-			p.setToolCall(index, firstNonEmptyString(stringField(item, "call_id"), stringField(item, "id")), stringField(item, "id"), stringField(item, "name"), stringField(item, "arguments"))
+			p.setToolCall(index, firstNonEmpty(stringField(item, "call_id"), stringField(item, "id")), stringField(item, "id"), stringField(item, "name"), stringField(item, "arguments"))
 		}
 	case "response.function_call_arguments.delta":
 		index := p.responseToolCallIndex(payload)
@@ -156,7 +184,7 @@ func (p *streamingAgentParser) consumeResponsesEvent(eventName string, payload m
 }
 
 func (p *streamingAgentParser) responseToolCallIndex(payload map[string]interface{}) int {
-	itemID := firstNonEmptyString(stringField(payload, "item_id"), stringField(payload, "call_id"))
+	itemID := firstNonEmpty(stringField(payload, "item_id"), stringField(payload, "call_id"))
 	if index, ok := p.toolCallByID[itemID]; ok {
 		return index
 	}
@@ -164,11 +192,26 @@ func (p *streamingAgentParser) responseToolCallIndex(payload map[string]interfac
 }
 
 func (p *streamingAgentParser) consumeChatCompletionEvent(payload map[string]interface{}) {
+	if usage, _ := payload["usage"].(map[string]interface{}); usage != nil {
+		if tokens := intField(usage, "completion_tokens", -1); tokens >= 0 {
+			p.diagnostic.CompletionTokens = &tokens
+		}
+	}
 	choices, _ := payload["choices"].([]interface{})
 	for _, value := range choices {
 		choice, _ := value.(map[string]interface{})
-		if stringField(choice, "finish_reason") != "" {
+		if reason := stringField(choice, "finish_reason"); reason != "" {
 			p.terminal = true
+			// Keep a controlled protocol value in task diagnostics. One length-limited
+			// choice is enough to make the assembled batch incomplete.
+			if p.diagnostic.FinishReason != "length" {
+				switch reason {
+				case "length", "tool_calls", "stop", "function_call", "content_filter":
+					p.diagnostic.FinishReason = reason
+				default:
+					p.diagnostic.FinishReason = "other"
+				}
+			}
 		}
 		delta, _ := choice["delta"].(map[string]interface{})
 		p.appendText(streamContentText(delta["content"]))
@@ -326,7 +369,10 @@ func (p *streamingAgentParser) result() (map[string]interface{}, error) {
 		return nil, p.err
 	}
 	if !p.terminal {
-		return nil, errors.New("上游流式响应提前中断：未收到结束标记")
+		return nil, p.streamFailure("stream_interrupted", errors.New("上游流式响应提前中断：未收到结束标记"))
+	}
+	if p.diagnostic.FinishReason == "length" && len(p.toolCalls) > 0 {
+		return nil, p.streamFailure(agentToolStreamOutputLimit, agentModelFailure(agentModelFailureArguments, errors.New("上游达到输出长度上限，工具调用批次未完成")))
 	}
 	if p.completed != nil {
 		result, err := parseAgentToolPayload(p.completed, p.protocol)
@@ -367,7 +413,7 @@ func (p *streamingAgentParser) result() (map[string]interface{}, error) {
 		}
 		var parsed interface{}
 		if err := json.Unmarshal([]byte(arguments), &parsed); err != nil {
-			return nil, agentModelFailure(agentModelFailureArguments, fmt.Errorf("Agent 工具参数不是完整 JSON：%w", err))
+			return nil, p.streamFailure("invalid_tool_arguments", agentModelFailure(agentModelFailureArguments, fmt.Errorf("Agent 工具参数不是完整 JSON：%w", err)))
 		}
 		mapped := map[string]interface{}{"id": call.id, "type": "function", "function": map[string]interface{}{"name": call.name, "arguments": arguments}}
 		if call.itemID != "" {
@@ -388,25 +434,6 @@ func intField(value map[string]interface{}, key string, fallback int) int {
 		return fallback
 	}
 	return int(number)
-}
-
-func extractResponseReasoning(payload map[string]interface{}) string {
-	var chunks []string
-	for _, value := range interfaceSlice(payload["output"]) {
-		item, _ := value.(map[string]interface{})
-		if stringField(item, "type") != "reasoning" {
-			continue
-		}
-		for _, key := range []string{"summary", "content"} {
-			for _, part := range interfaceSlice(item[key]) {
-				record, _ := part.(map[string]interface{})
-				if text := strings.TrimSpace(stringField(record, "text")); text != "" {
-					chunks = append(chunks, text)
-				}
-			}
-		}
-	}
-	return strings.Join(chunks, "\n")
 }
 
 func interfaceSlice(value interface{}) []interface{} {

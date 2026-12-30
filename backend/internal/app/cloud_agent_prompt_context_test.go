@@ -76,7 +76,7 @@ func TestCloudAgentPolicyContextDoesNotPromoteUserGoal(t *testing.T) {
 func TestCloudAgentAnchorDoesNotInferReferenceRequirement(t *testing.T) {
 	canvas := &model.CanvasProject{PayloadJSON: `{"nodes":[{"id":"image-1","type":"image","title":"候选图"}]}`}
 	for _, prompt := range []string{"不要用参考图，只修正标点", "请解释图生视频是什么意思", "只改台词，不改变风格"} {
-		anchor, err := cloudAgentCreativeAnchorForCanvas(nil, "user", canvas, prompt, nil)
+		anchor, err := cloudAgentCreativeAnchorForCanvas(nil, "user", canvas, prompt)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -145,7 +145,7 @@ func TestCloudAgentRecoveryProducesFactsWithoutChangingGoal(t *testing.T) {
 			case cloudAgentContextInvalidOutput:
 				err = s.correctCloudAgentOutput(run, &state, "超过协议限制")
 			case cloudAgentContextTruncatedArguments:
-				err = s.correctCloudAgentTruncatedCalls(run, &state)
+				err = s.correctCloudAgentTruncatedCalls(run, &state, nil)
 			}
 			if err != nil {
 				t.Fatal(err)

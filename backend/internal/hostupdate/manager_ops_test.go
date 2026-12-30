@@ -41,7 +41,11 @@ func (r *recordingRunner) RunInput(_ context.Context, _ string, args, _ []string
 		r.inputs = append(r.inputs, data)
 	}
 	if stdout != nil {
-		_, _ = io.WriteString(stdout, "backup-fixture")
+		fixture := "backup-fixture"
+		if strings.Contains(strings.Join(args, " "), "pg_dump") {
+			fixture = rollbackFixtureDump
+		}
+		_, _ = io.WriteString(stdout, fixture)
 	}
 	return nil
 }
@@ -218,11 +222,14 @@ func TestExternalBackupAndRestoreUseDBToolsAndPreserveDataMount(t *testing.T) {
 	if !strings.Contains(restoreCall, `--clean --if-exists --no-owner --no-privileges --dbname="$DATABASE_URL"`) {
 		t.Fatalf("external restore did not clean the dedicated database: %q", restoreCall)
 	}
-	if !strings.Contains(dataRestoreCall, "find /data -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + && tar -C /data -xf -") {
-		t.Fatalf("backend data restore did not preserve /data root: %q", dataRestoreCall)
+	if !strings.Contains(dataRestoreCall, "find /data -mindepth 1 -maxdepth 1 ! -name database-backups -exec rm -rf -- {} + && tar -C /data -xf -") {
+		t.Fatalf("backend data restore did not preserve /data and database-backups: %q", dataRestoreCall)
 	}
 	if len(runner.inputs) != 2 {
 		t.Fatalf("input streams=%d, want database and data restore streams", len(runner.inputs))
+	}
+	if string(runner.inputs[0]) != rollbackFixtureDump || string(runner.inputs[1]) != "backup-fixture" {
+		t.Fatal("restore did not receive the complete database and backend data streams")
 	}
 }
 
@@ -305,7 +312,7 @@ func TestCreateBackupReadsBackendDataAsRoot(t *testing.T) {
 	}
 	for _, call := range runner.calls {
 		joined := strings.Join(call, " ")
-		if strings.Contains(joined, "run --rm --no-deps --pull never -T --user root --entrypoint tar backend -C /data -cf - .") {
+		if strings.Contains(joined, "run --rm --no-deps --pull never -T --user root --entrypoint tar backend -C /data --exclude=./database-backups -cf - .") {
 			return
 		}
 	}

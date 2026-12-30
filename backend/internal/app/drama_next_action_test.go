@@ -87,6 +87,18 @@ func TestDramaSummaryPublishesNextActionForManualMedia(t *testing.T) {
 	if summary.Production.NextAction.NextEpisodeID == "" || summary.Production.NextAction.AwaitingMediaCount == 0 {
 		t.Fatalf("next action must point to the first waiting episode: %+v", summary.Production.NextAction)
 	}
+	first, second := summary.Episodes[0], summary.Episodes[1]
+	if _, err := svc.GenerateDramaSegments("usr-drama", project, first.ID, GenerateDramaSegmentsRequest{Segments: []int{0, 1}, OnlySelected: true}); err != nil {
+		t.Fatal(err)
+	}
+	summary, err = svc.DramaSummary("usr-drama", project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	action := summary.Production.NextAction
+	if summary.Episodes[0].AwaitingMedia || action.Action != DramaNextActionReleaseMedia || action.NextEpisodeID != second.ID || action.AwaitingMediaCount != 1 {
+		t.Fatalf("queued videos must not intercept release of the next episode: %+v", action)
+	}
 }
 
 func TestDramaWorkflowSnapshotAggregatesProjectState(t *testing.T) {
@@ -107,5 +119,55 @@ func TestDramaWorkflowSnapshotAggregatesProjectState(t *testing.T) {
 	}
 	if len(got.Steps) != 4 || got.Steps[0].State != "done" || got.Steps[3].Done != 1 {
 		t.Fatalf("workflow steps = %+v", got.Steps)
+	}
+}
+
+func TestDramaWorkflowSnapshotExposesWarningsAndPartialOutcome(t *testing.T) {
+	summary := DramaSummary{
+		Production:        DramaProductionView{Status: model.DramaStatusRunning, NextAction: DramaNextAction{}},
+		Episodes:          []DramaEpisodeRow{{Stage: model.DramaEpisodeDone, Warning: "待复核"}, {Stage: model.DramaEpisodePrompts}},
+		InboxFailureCount: 1,
+		Inbox:             []DramaInboxItem{{Kind: "episode_warning", Severity: "warning"}},
+	}
+	summary.Production.NextAction = dramaNextAction(summary)
+	got := dramaWorkflowSnapshot(summary)
+	if got.Outcome != "partial" || got.WarningItems != 1 {
+		t.Fatalf("workflow outcome = %+v", got)
+	}
+}
+
+func TestDramaWorkflowSnapshotTreatsReadyIntermediateWorkAsPartial(t *testing.T) {
+	summary := DramaSummary{
+		Production:        DramaProductionView{Status: model.DramaStatusRunning, NextAction: DramaNextAction{}},
+		Episodes:          []DramaEpisodeRow{{Stage: model.DramaEpisodePrompts, Stats: DramaEpisodeStats{Segments: 2, PromptReady: 2}}, {Stage: model.DramaEpisodeQueued}},
+		InboxFailureCount: 1,
+		Inbox:             []DramaInboxItem{{Kind: "segment_failed", Severity: "error", Media: "video"}},
+	}
+	summary.Production.NextAction = dramaNextAction(summary)
+	if got := dramaWorkflowSnapshot(summary); got.Outcome != "partial" {
+		t.Fatalf("workflow outcome = %+v, want partial while intermediate work is ready", got)
+	}
+}
+
+func TestDramaWorkflowSnapshotUsesActualCompletionAndFullCounts(t *testing.T) {
+	summary := DramaSummary{Production: DramaProductionView{Status: model.DramaStatusPaused, PauseReason: "分集失败"}}
+	summary.Production.NextAction = dramaNextAction(summary)
+	if got := dramaWorkflowSnapshot(summary); got.Outcome != "failed" {
+		t.Fatalf("plan failure without segment errors = %+v", got)
+	}
+	summary.Episodes = make([]DramaEpisodeRow, 26)
+	summary.Episodes[0].Stage = model.DramaEpisodePrompts
+	if got := dramaWorkflowSnapshot(summary); got.Progress != 0 || got.Outcome != "partial" {
+		t.Fatalf("rounding must not hide saved work: %+v", got)
+	}
+	summary.Episodes = []DramaEpisodeRow{{Stage: model.DramaEpisodeDone, Warning: "核对出处"}}
+	summary.Production.Status = model.DramaStatusCompleted
+	summary.Production.NextAction.Action = DramaNextActionReview
+	if got := dramaWorkflowSnapshot(summary); got.Outcome != "in_progress" || got.WarningItems != 1 {
+		t.Fatalf("sample awaits confirmation: %+v", got)
+	}
+	summary.Production.NextAction.Action = DramaNextActionComplete
+	if got := dramaWorkflowSnapshot(summary); got.Outcome != "success_with_warning" {
+		t.Fatalf("completed project with warnings: %+v", got)
 	}
 }

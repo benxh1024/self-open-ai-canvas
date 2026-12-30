@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"gorm.io/driver/postgres"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"gorm.io/gorm/logger"
 )
 
@@ -64,7 +66,7 @@ func newBillingTerminalDB(t *testing.T, driver string) *gorm.DB {
 	}
 	conn.SetMaxOpenConns(16)
 	t.Cleanup(func() { _ = conn.Close() })
-	if err := db.AutoMigrate(&model.Task{}, &model.CreditAccount{}, &model.BillingOrder{}, &model.ApiCallLog{}, &model.CreditLedgerEntry{}, &model.TaskTextDelta{}); err != nil {
+	if err := db.AutoMigrate(&model.Task{}, &model.TaskResourceReference{}, &model.CreditAccount{}, &model.BillingOrder{}, &model.ApiCallLog{}, &model.CreditLedgerEntry{}, &model.TaskTextDelta{}); err != nil {
 		t.Fatal(err)
 	}
 	return db
@@ -86,6 +88,57 @@ func seedBillingTerminalOrder(t *testing.T, db *gorm.DB, id string, status model
 		}
 	}
 	return order
+}
+
+func TestRefundBillingOrderBoundsReasonPostgres(t *testing.T) {
+	db := newBillingTerminalDB(t, "postgres")
+	repo := New(db)
+	for _, tc := range []struct {
+		name       string
+		size       int
+		orderError string
+		ledgerNote string
+	}{
+		{"ledger-limit", 500, strings.Repeat("中", 500), strings.Repeat("中", 500)},
+		{"ledger-over-limit", 501, strings.Repeat("中", 501), strings.Repeat("中", 497) + "..."},
+		{"order-limit", 1000, strings.Repeat("中", 1000), strings.Repeat("中", 497) + "..."},
+		{"order-over-limit", 1001, strings.Repeat("中", 997) + "...", strings.Repeat("中", 497) + "..."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			order := seedBillingTerminalOrder(t, db, tc.name, model.BillingStatusRunning, model.TaskStatusFailed)
+			reason := strings.Repeat("中", tc.size)
+			for range 2 {
+				if err := repo.RefundBillingOrder(order.ID, reason); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			stored, err := repo.BillingOrder(order.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stored.Status != model.BillingStatusRefunded || stored.RefundedAmountMicrocredits != 100 || stored.Error != tc.orderError {
+				t.Fatalf("status=%s refunded=%d error length=%d", stored.Status, stored.RefundedAmountMicrocredits, len([]rune(stored.Error)))
+			}
+			var account model.CreditAccount
+			if err := db.First(&account, "user_id = ?", order.UserID).Error; err != nil {
+				t.Fatal(err)
+			}
+			if account.AvailableMicrocredits != 1100 || account.ReservedMicrocredits != 9900 {
+				t.Fatalf("available=%d reserved=%d", account.AvailableMicrocredits, account.ReservedMicrocredits)
+			}
+			var entries []model.CreditLedgerEntry
+			if err := db.Where("billing_order_id = ?", order.ID).Find(&entries).Error; err != nil {
+				t.Fatal(err)
+			}
+			if len(entries) != 1 {
+				t.Fatalf("ledger entries=%d, want 1", len(entries))
+			}
+			if entry := entries[0]; entry.Type != model.CreditLedgerRefund || entry.AmountMicrocredits != 100 || entry.Note != tc.ledgerNote {
+				t.Fatalf("ledger type=%s amount=%d note length=%d", entry.Type, entry.AmountMicrocredits, len([]rune(entry.Note)))
+			}
+		})
+	}
 }
 
 func TestAutoRefundBillingEligibility(t *testing.T) {
@@ -360,6 +413,77 @@ func TestBillingTerminalConcurrencyPostgres(t *testing.T) {
 	}
 }
 
+func TestBillingAndTaskAdmissionLockAccountBeforeSharedResourcePostgres(t *testing.T) {
+	db := newBillingTerminalDB(t, "postgres")
+	if err := db.AutoMigrate(&model.Resource{}, &model.AdminAuditEvent{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, operation := range []string{"route", "audio"} {
+		t.Run(operation, func(t *testing.T) {
+			resource := model.Resource{ID: operation, UserID: operation, Status: model.ResourceStatusReady, Kind: "audio"}
+			order := model.BillingOrder{ID: operation, UserID: operation, TaskID: operation, IdempotencyKey: operation,
+				Capability: "audio", BillingMode: "per_second", UnitPriceMicrocredits: 100, MultiplierBasisPoints: 10_000,
+				Status: model.BillingStatusRunning, AmountMicrocredits: 100, ReservedAmountMicrocredits: 100}
+			task := model.Task{ID: operation, UserID: operation, BillingOrderID: order.ID, Type: "canvas_audio", Status: model.TaskStatusRunning}
+			input := `{"resourceId":"` + resource.ID + `"}`
+			if operation == "audio" {
+				task.Status, task.ResultJSON = model.TaskStatusSucceeded, input
+			}
+			for _, value := range []any{&resource, &order, &task, &model.CreditAccount{UserID: operation, AvailableMicrocredits: 1000, ReservedMicrocredits: 100}} {
+				// 复核比较订单和资源的版本，需使用 PostgreSQL 实际保存的微秒时间。
+				if err := db.Clauses(clause.Returning{}).Create(value).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			// 停在新任务已预扣账户、即将锁资源的位置。另一事务等待该账户时，
+			// 新任务必须仍能引用同一素材并提交，否则 PostgreSQL 会检测出死锁。
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			admission := db.WithContext(ctx).Begin()
+			defer admission.Rollback()
+			var pid int
+			if err := admission.Raw("SELECT pg_backend_pid() FROM credit_accounts WHERE id = ? FOR UPDATE", order.BillingAccountID).Scan(&pid).Error; err != nil {
+				t.Fatal(err)
+			}
+			writer := make(chan error, 1)
+			go func() {
+				repo := New(db.WithContext(ctx))
+				if operation == "route" {
+					replacement := order
+					replacement.AmountMicrocredits = 90
+					writer <- repo.SwitchTaskLogicalRoute(task.ID, "", "backup", input, order.ID, "channel", "model", &replacement, model.BillingCostSnapshot{}, "")
+					return
+				}
+				writer <- repo.SettleReviewedAudio(&order, &task, &resource, 1000, &model.AdminAuditEvent{ID: operation, ActorUserID: "admin"}, "review")
+			}()
+			waitForPostgresLock(t, ctx, db, pid, writer)
+			next := model.Task{ID: operation + "-next", UserID: operation, InputJSON: input, Status: model.TaskStatusQueued}
+			nextOrder := model.BillingOrder{ID: next.ID, UserID: operation, TaskID: next.ID, IdempotencyKey: next.ID, Status: model.BillingStatusReserved, AmountMicrocredits: 100}
+			if err := New(admission).CreateTaskWithCreditReservation(&next, &nextOrder, 5); err != nil {
+				t.Fatal(err)
+			}
+			if err := admission.Commit().Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := <-writer; err != nil {
+				t.Fatal(err)
+			}
+			var account model.CreditAccount
+			if err := db.First(&account, "id = ?", order.BillingAccountID).Error; err != nil {
+				t.Fatal(err)
+			}
+			wantAvailable, wantReserved := int64(910), int64(190)
+			if operation == "audio" {
+				wantAvailable, wantReserved = 900, 100
+			}
+			if account.AvailableMicrocredits != wantAvailable || account.ReservedMicrocredits != wantReserved {
+				t.Fatalf("available=%d reserved=%d", account.AvailableMicrocredits, account.ReservedMicrocredits)
+			}
+		})
+	}
+}
+
 func TestRetryTaskAndAutoRefundConcurrencyPostgres(t *testing.T) {
 	db := newBillingTerminalDB(t, "postgres")
 	order := seedBillingTerminalOrder(t, db, "retry-race", model.BillingStatusRunning, model.TaskStatusFailed)
@@ -459,5 +583,32 @@ func TestRetryTaskRejectsUncertainOrderUnderLock(t *testing.T) {
 	task, err := New(db).Task(order.TaskID)
 	if err != nil || task.Status != model.TaskStatusFailed || task.BillingOrderID != order.ID {
 		t.Fatalf("task=%+v err=%v", task, err)
+	}
+}
+
+// 用户重试会开启新的 route run；旧 run 的领取次数不能计入新 run 的提交保护。
+// 否则首次领取就会满足 attempts>1 且无上游 ID，被误判为“旧任务缺少提交记录”。
+func TestRetryTaskResetsAttemptBudgetForNewRouteRun(t *testing.T) {
+	db := newBillingTerminalDB(t, "sqlite")
+	previous := seedBillingTerminalOrder(t, db, "retry-attempt-budget", model.BillingStatusRefunded, model.TaskStatusFailed)
+	if err := db.Model(&model.Task{}).Where("id = ?", previous.TaskID).Updates(map[string]any{
+		"attempts": 2, "route_run": 0, "provider_request_id": "",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	next := model.BillingOrder{ID: "retry-attempt-next", UserID: previous.UserID, TaskID: previous.TaskID, IdempotencyKey: "retry-attempt-next", Status: model.BillingStatusReserved, AmountMicrocredits: 100, ReservedAmountMicrocredits: 100}
+	retried, err := New(db).RetryTaskWithBilling(previous.UserID, &model.Task{ID: previous.TaskID}, &next, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if retried.RouteRun != 1 || retried.Attempts != 0 {
+		t.Fatalf("retry must start a fresh attempt budget: routeRun=%d attempts=%d", retried.RouteRun, retried.Attempts)
+	}
+	claimed, err := New(db).ClaimNextTask("worker", time.Minute)
+	if err != nil || claimed == nil {
+		t.Fatalf("claim: task=%v err=%v", claimed, err)
+	}
+	if claimed.ID != retried.ID || claimed.Attempts != 1 {
+		t.Fatalf("first claim of retried task: id=%s attempts=%d", claimed.ID, claimed.Attempts)
 	}
 }
