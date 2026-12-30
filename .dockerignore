@@ -12,6 +12,8 @@ docs
 docs2
 data
 backend/data
+backend-data
+web-data
 backend/*.db
 backend/server
 backend/cmd/server/server

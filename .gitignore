@@ -69,7 +69,8 @@ data/
 !/backend/internal/ecommercecatalog/data/
 !/backend/internal/ecommercecatalog/data/*
 .local/
-/.local/docker-compose.postgres.yml
+/backend-data/
+/web-data/
 coverage/
 dist/
 *.log

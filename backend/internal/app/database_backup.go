@@ -389,12 +389,6 @@ func (s *Service) executeDatabaseBackup(ctx context.Context, job *model.Database
 	if err != nil || key.Fingerprint != job.KeyFingerprint {
 		return errors.New("backup key changed")
 	}
-	if s.updateManager != nil {
-		status, err := s.updateManager.Status(ctx)
-		if err != nil || status.Operation.Phase.Active() {
-			return errors.New("deployment maintenance is active or unavailable")
-		}
-	}
 	owner, err := s.databaseBackupLocalOwner()
 	if err != nil {
 		return err

@@ -410,7 +410,6 @@ type (
 	UpdateAnnouncementRequest              = app.UpdateAnnouncementRequest
 	UpdateBannerAnnouncementRequest        = app.UpdateBannerAnnouncementRequest
 	UpdateAssetFolderRequest               = app.UpdateAssetFolderRequest
-	UpdateManager                          = app.UpdateManager
 	UpdatePaymentProviderConfigRequest     = app.UpdatePaymentProviderConfigRequest
 	UpdateProjectAssetFolderRequest        = app.UpdateProjectAssetFolderRequest
 	UpdateProjectAssetRequest              = app.UpdateProjectAssetRequest

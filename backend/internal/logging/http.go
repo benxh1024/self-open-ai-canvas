@@ -22,7 +22,6 @@ var quietWriteSuffixes = []string{
 	"/assets/batch",
 	"/announcements/read",
 	"/diagnostics/preview",
-	"/system-update/check",
 }
 
 // AccessLog 替代 gin.Logger：成功的查询类请求（GET/HEAD/OPTIONS 与 quietWriteSuffixes）降为 debug，

@@ -7,77 +7,47 @@ description: 本地开发、服务器部署、Agent、数据库迁移、更新�
 
 本文说明影策当前的运行组件、依赖关系和部署边界。它面向需要部署、升级、扩容或排查 Agent 任务的维护者。
 
-## 运行组件
+## 部署前准备
 
-```text
-浏览器
-  |
-  v
-web (Nginx, :3000)
-  | /api、SSE、WebSocket 反向代理
-  v
-backend (Go, :8080，仅 Compose 内网)
-  |-- PostgreSQL：业务数据、任务、Agent 状态、会话、技能、账务
-  |-- Redis：跨实例协调、限流与实时协作分发
-  |-- 本地数据目录：上传资源、临时媒体与备份相关文件
-  |-- yingce-agent：独立 Node/Pi Agent 运行时
-  |-- 外部模型渠道、对象存储、可选 whisper.cpp
-  v
-宿主机 Host Updater（仅受管 Release 部署）
-  |-- Docker Compose、备份、迁移、版本切换和回滚
-```
+唯一部署文件为 `docker-compose.external-services.yml`。常驻服务包括 web、backend 和 yingce-agent。PostgreSQL 与 Redis 必须由外部提供，应用编排不会创建或管理它们。源码调试见[本地开发](./local-development)。
 
-公网只应暴露 `web` 的 HTTP/HTTPS 入口。`backend:8080`、PostgreSQL、Redis、`yingce-agent:8081` 与 Host Updater Unix Socket 均不得直接暴露到公网。
-
-## 部署模式
-
-| 模式 | 适用场景 | 入口 | 数据库与 Agent | 更新方式 |
-| --- | --- | --- | --- |
-| 宿主机开发 | 调试前后端代码 | `go run ./cmd/server` + `bun run dev` | 默认 SQLite、内嵌 Node Agent | 重启开发进程 |
-| Docker 热开发 | 在容器中调试源码 | `docker-compose.dev.yml` | 默认 SQLite、内嵌 Node Agent | Air/Vite 热更新 |
-| 本地试运行 | 验证 release 容器 | `docker-compose.local.yml` | 默认 SQLite、内嵌 Node Agent | 本地重新构建 |
-| 受管服务器 | 正式生产、需要后台更新 | `docker-compose.deploy.yml` | PostgreSQL、Redis、独立 Agent | Host Updater |
-| 源码服务器 | 部署改过的代码 | `deploy.yml + build.yml` | PostgreSQL、Redis、独立 Agent | 自行构建、备份、升级 |
-
-`docker-compose.build.yml` 不是独立编排。它只能叠加在 `docker-compose.deploy.yml` 上，为 `migrate`、`backend`、`web`、`yingce-agent` 补充本仓库源码构建规则。
-
-`docker-compose.yml`、`docker-compose.local.yml` 和 `docker-compose.dev.yml` 不应作为正式服务器部署方案：它们默认 SQLite，缺少生产所需的 PostgreSQL、Redis、独立 Agent 和受管升级流程。`docker-compose.server.yml` 是较早的手工源码编排，新部署不应选用。
-
-## 本地开发
-
-宿主机开发需要 Go、Bun、Node.js 22.19 或更高版本，以及 Agent runtime 的 npm 依赖。Windows 可以使用：
-
-```powershell
-.\scripts\start-local.ps1
-```
-
-该脚本使用 `.local/project-workbench-debug` 作为 SQLite 开发数据目录，分别启动 backend `127.0.0.1:8080` 与 Vite `localhost:3000`。
-
-### 本地使用 PostgreSQL
-
-开发 Compose 不会自动提供 PostgreSQL。推荐运行一个本机或 Docker PostgreSQL，再以环境变量启动 backend：
-
-```powershell
-Set-Location backend
-$env:CANVAS_BACKEND_ADDR = "127.0.0.1:8080"
-$env:CANVAS_BACKEND_DATA_DIR = (Resolve-Path "..\.local\project-workbench-debug").Path
-$env:CANVAS_DATABASE_DRIVER = "postgres"
-$env:DATABASE_URL = "postgresql://open_ai_canvas:password@127.0.0.1:5432/open_ai_canvas_dev?sslmode=disable"
-$env:CANVAS_AUTO_MIGRATE = "true"
-go run ./cmd/server
-```
-
-数据目录即使使用 PostgreSQL 仍然必需，因为资源文件、临时媒体和其他文件型数据不在数据库内。
-
-如果需要把已有 SQLite 数据带入 PostgreSQL，先停止写入并备份 SQLite 文件与资源目录，再使用一次性迁移工具：
+1. 从同一个 Release 获取 Compose 和环境示例 `env.example`（源码中为 `.env.example`）。首次部署将示例复制为 `.env` 并限制为仅部署账号可读写。已有实例请先看[镜像升级与回退](./system-update)。
+2. 在 `.env` 填写 `CANVAS_IMAGE_TAG`，使用已发布的版本号，去掉前缀 v。私有镜像需先使用只有读包权限的凭据登录 GHCR。使用其他仓库或按摘要固定镜像时，同时设置 `CANVAS_BACKEND_IMAGE`、`CANVAS_WEB_IMAGE`、`CANVAS_YINGCE_AGENT_IMAGE`，这三项分别优先于统一版本号。
+3. 设置 `DATABASE_URL` 和 `REDIS_URL`，为项目分配独立数据库和 Redis 实例或逻辑库。PostgreSQL 账号需有迁移权限。连接串中的特殊字符应按 URL 编码。使用 `openssl rand -hex 32` 生成 `YINGCE_AGENT_TOKEN`，保存在 `.env`。
+4. 配置 `CANVAS_CORS_ORIGINS` 和 `CANVAS_PUBLIC_BASE_URL` 为实际 HTTPS 站点根地址，后者不含 `/api`。关闭公开注册。公网仅通过反向代理访问 web 的 `CANVAS_HTTP_PORT`（默认 3000）。
+5. 先创建外部网络。已有数据库容器可加入该网络并使用容器名连接。宿主机服务可使用 `host.docker.internal`，须允许来自 Docker 网桥的连接。容器内的 `127.0.0.1` 只指向当前容器。
 
 ```bash
-SQLITE_SOURCE_PATH=/path/to/open_ai_canvas.db \
-DATABASE_URL='postgresql://user:password@host:5432/database?sslmode=disable' \
-migrate-sqlite-postgres
+docker network inspect db-common-network >/dev/null 2>&1 || docker network create db-common-network
+export COMPOSE_FILE=docker-compose.external-services.yml
+docker compose config --quiet && docker compose config --images
+docker compose pull
 ```
 
-该工具只用于 SQLite 到 PostgreSQL 的数据搬迁；它不是每次启动都需要运行的数据库迁移命令。
+## 首次启动
+
+默认后端数据目录为 `./backend-data`。请在启动前创建目录并确保镜像内的 app 用户可读写。以下命令只适用于全新安装且使用默认目录的实例，已存在的目录不要直接改属主。
+
+```bash
+export COMPOSE_FILE=docker-compose.external-services.yml
+uid=$(docker compose run --rm --no-deps -T --entrypoint id backend -u) &&
+gid=$(docker compose run --rm --no-deps -T --entrypoint id backend -g) &&
+mkdir -m 700 ./backend-data &&
+sudo chown "$uid:$gid" ./backend-data
+```
+
+`migrate` 复用 backend 镜像，按需运行，普通 `up` 不会启动它。迁移和版本校验都成功后再启动应用。
+
+```bash
+docker compose run --rm migrate up &&
+docker compose run --rm migrate verify &&
+docker compose up -d --wait &&
+docker compose ps
+```
+
+### 首页模板与前端产物
+
+web 将前端产物发布到 `CANVAS_WEB_DATA_PATH`（默认 `./web-data`），backend 将同一目录只读挂载到 `/srv/web`，用于渲染首页 SEO 和站点图标。`CANVAS_WEB_INDEX_PATH` 默认指向容器内的 `/srv/web/index.html`。模板会公开返回，请勿指向配置或密钥。若模板不可读，Nginx 会回退到静态首页，应核对首次返回的 HTML 是否包含自定义 SEO 标题。
 
 ## 数据库迁移
 
@@ -106,148 +76,13 @@ migrate-sqlite-postgres
 | 未设置或 `true` | 直接调用 `MigrateSchema`，适用于本地开发 |
 | `false` | 只调用 `RequireSchemaVersion`；数据库落后或高于程序版本时拒绝启动 |
 
-生产 `deploy.yml` 中，`migrate` 是一次性服务，执行 `migrate-schema up`。它成功退出后 backend 才启动；backend 本身固定 `CANVAS_AUTO_MIGRATE=false`。Host Updater 升级时也先以目标镜像执行该命令，再切换业务容器。
+生产 Compose 固定 `CANVAS_AUTO_MIGRATE=false`，每次升级由部署人员显式运行迁移和校验。
 
 `migrate-schema` 还提供 `status`、`verify` 和明确授权的资源修复子命令。它与 `cmd/server` 调用的是同一套迁移函数，区别只是生产把迁移动作从长驻业务进程拆出。
 
-## 正式服务器部署
-
-默认采用官方 Release 镜像。它要求 Linux、Docker Compose 和 systemd：
-
-```bash
-CANVAS_RELEASE=vX.Y.Z
-curl -fsSL "https://raw.githubusercontent.com/benxh1024/self-open-ai-canvas/${CANVAS_RELEASE}/scripts/install-server-image.sh" \
-  | sudo env CANVAS_IMAGE_TAG="${CANVAS_RELEASE}" REPOSITORY_REF="${CANVAS_RELEASE}" bash
-```
-
-安装脚本会生成 PostgreSQL 密码、`DATABASE_URL`、`YINGCE_AGENT_TOKEN`，拉取同一 Release 的 backend、web、Agent 镜像并固定为 GHCR digest。随后启动 PostgreSQL、Redis、migrate、yingce-agent、backend 和 web。
-
-部署完成后应在服务器 `.env` 中设置与真实域名一致的值：
-
-```dotenv
-CANVAS_CORS_ORIGINS=https://canvas.example.com
-CANVAS_PUBLIC_BASE_URL=https://canvas.example.com
-CANVAS_REGISTRATION_ENABLED=false
-```
-
-`CANVAS_PUBLIC_BASE_URL` 是后端为外部模型签发本地存储资源短期地址时使用的公网根地址，不应包含 `/api`。它不能替代 HTTPS 反向代理，也不会放宽出站 SSRF 限制。
-
-### 首页模板与前端产物
-
-托管部署和外部数据库部署都由 web 容器发布前端产物，backend 将同一目录只读挂载到 `/srv/web`，用于渲染首页 SEO 和站点图标。托管部署默认使用命名卷 `web-data`，外部数据库部署默认使用宿主机目录 `./web-data`。如需调整存储位置，设置 `CANVAS_WEB_DATA_PATH` 即可。
-
-`CANVAS_WEB_INDEX_PATH` 指向 backend 容器内的公开首页模板，未设置或留空时使用 `/srv/web/index.html`。只有使用其他模板文件时才需要覆盖它。模板内容会公开返回，请勿指向配置文件或密钥。若模板不可读，Nginx 会回退到静态首页，排查时应核对首次返回的 HTML 是否包含后台配置的 SEO 标题。
-
-### 复用已有 PostgreSQL 和 Redis
-
-如果服务器或本地 Docker 主机已经运行 PostgreSQL、Redis，可以使用仓库提供的
-`docker-compose.external-services.yml`。它只启动 Agent、backend 和 web，不会创建新的
-PostgreSQL/Redis 容器，也不会在普通启动时自动执行数据库迁移：
-
-```bash
-cp .env.example .env
-# 编辑 .env，至少填写以下值：
-# CANVAS_BACKEND_IMAGE、CANVAS_WEB_IMAGE、CANVAS_YINGCE_AGENT_IMAGE
-# DATABASE_URL、REDIS_URL、YINGCE_AGENT_TOKEN
-```
-
-首次安装或升级前，必须显式执行目标 Backend 镜像中的迁移任务：
-
-```bash
-docker compose --env-file .env \
-  -f docker-compose.external-migrate.yml \
-  run --rm migrate
-```
-
-迁移成功后，再启动应用编排：
-
-```bash
-docker compose --env-file .env -f docker-compose.external-services.yml up -d
-```
-
-迁移失败时不要启动目标版本；先保留上述命令的终端输出，修复数据库连接、权限或迁移
-问题后重新执行迁移命令。由于命令使用 `--rm`，成功或失败的迁移容器都会自动清理。
-
-发布镜像的版本标签不带 `v` 前缀，例如 Release `v1.2.3` 对应：
-
-```dotenv
-CANVAS_BACKEND_IMAGE=ghcr.io/benxh1024/self-open-ai-canvas-backend:1.2.3
-CANVAS_WEB_IMAGE=ghcr.io/benxh1024/self-open-ai-canvas-web:1.2.3
-CANVAS_YINGCE_AGENT_IMAGE=ghcr.io/benxh1024/self-open-ai-canvas-yingce-agent:1.2.3
-CANVAS_DEPLOYMENT_MODE=external
-DATABASE_URL=postgresql://user:password@host.docker.internal:5432/open_ai_canvas?sslmode=disable
-REDIS_URL=redis://:password@host.docker.internal:6379/0
-YINGCE_AGENT_TOKEN=请替换为至少32个字符的随机值
-```
-
-external Compose 使用名为 `db-common-network` 的外部 Docker 网络。首次部署前创建它；如果
-PostgreSQL 和 Redis 也运行在 Docker 中，将它们接入该网络，并把连接串主机改为相应容器名：
-
-```bash
-docker network inspect db-common-network >/dev/null 2>&1 || docker network create db-common-network
-docker network connect db-common-network <postgres-container>
-docker network connect db-common-network <redis-container>
-```
-
-容器中的 `127.0.0.1` 指向容器自身，不能用来访问宿主机数据库。Linux Docker 使用
-`host.docker.internal` 时，需要让 PostgreSQL 监听 Docker 网桥可达的地址，并在
-`pg_hba.conf` 和 Redis 防火墙/ACL 中只放行必要的 Docker 网段；不要为了接入而公开
-数据库端口。若 PostgreSQL/Redis 在另一台机器上，直接把连接串中的主机名换成内网地址。
-
-外部服务编排可以接入 Host Updater，但必须把 PostgreSQL 数据库专门提供给影策使用。
-更新器通过 `docker-compose.external-migrate.yml` 的 `db-tools` 容器在 Docker 网络内执行
-`pg_dump` 和 `pg_restore`；该容器也配置了 `host-gateway`，因此连接串使用
-`host.docker.internal` 时由容器访问宿主机服务，而不是由宿主机上的更新器进程访问。
-`CANVAS_DB_TOOLS_IMAGE` 默认是 `postgres:18-alpine`；其 PostgreSQL 主版本必须不低于外部
-数据库服务端。例如服务端为 PostgreSQL 18 时保持默认值，服务端升级到 PostgreSQL 19 后需先将
-该变量改为 `postgres:19-alpine`，再执行在线更新。
-普通 `up -d` 仍不会启动 `migrate`，首次安装时仍需显式执行上面的迁移命令。不要把
-`docker-compose.deploy.yml` 和本文件混用。
-
-在两个 Compose 文件和 `.env` 都位于 `/opt/open-ai-canvas` 后，可以按以下方式安装更新器：
-
-```bash
-cd /opt/open-ai-canvas
-curl -fsSL https://raw.githubusercontent.com/benxh1024/self-open-ai-canvas/main/scripts/install-host-updater.sh \
-  | sudo env CANVAS_UPDATER_RELEASE_TAG=vX.Y.Z bash
-```
-
-如果仓库是私有仓库，下载脚本、Release 二进制和后续目标 Compose 都需要 GitHub Token：
-
-```bash
-sudo env CANVAS_UPDATER_RELEASE_TAG=vX.Y.Z \
-    CANVAS_UPDATER_GITHUB_TOKEN=github_pat_xxx \
-    bash scripts/install-host-updater.sh
-```
-
-Token 使用 Fine-grained PAT，Repository access 只选择当前仓库，权限只需 `Contents: Read-only`。安装脚本会把它写入 root-only 的 `/etc/open-ai-canvas-updater.env`，供更新器读取；不要写入 Docker Compose 或前端环境。
-
-如果脚本文件也要从私有仓库临时下载，先用同一个 Token 给 `raw.githubusercontent.com` 请求认证，再把 Token 传给安装脚本；更推荐先检出目标 Release，再执行上面的本地脚本命令。
-
-安装脚本优先使用调用命令里的 `CANVAS_DEPLOYMENT_MODE`；未设置时读取 `.env` 中的
-`CANVAS_DEPLOYMENT_MODE`。它会将 external 主 Compose、独立迁移 Compose 和 `DATABASE_MODE=external` 写入更新器
-配置，并重建 backend 以挂载 Unix Socket。更新前会备份外部数据库和 `/data`；迁移、启动或
-健康检查失败时会恢复这两份备份。`pg_restore --clean` 会清理目标数据库对象，不能把多个
-应用共用的数据库配置给更新器。
-
-生产应由宿主机反向代理终止 TLS，并正确传递 `X-Forwarded-Proto` 与 `X-Forwarded-Host`。首次管理员注册应在受控网络完成，之后关闭公开注册。
-
-### 源码服务器部署
-
-只有确实需要运行当前修改过的源码时，才使用：
-
-```bash
-docker compose --env-file .env \
-  -f docker-compose.deploy.yml \
-  -f docker-compose.build.yml \
-  up -d --build
-```
-
-此模式仍使用 PostgreSQL、Redis、独立 Agent 和迁移服务，但没有由 Host Updater 管理的官方镜像更新链。维护者必须自行固定版本、备份、执行迁移并规划回滚。
-
 ## 构建与发布自动化
 
-官方容器镜像由 GitHub Actions 构建并发布到 GHCR；本地 `docker compose ... --build` 使用相同 Dockerfile 在本机构建，不依赖 GitHub Actions。
+容器镜像由 GitHub Actions 构建并发布到 GHCR。
 
 ```text
 Pull Request
@@ -258,7 +93,7 @@ push v* tag / 手动触发
      -> 调用 quality.yml
      -> 构建并推送不可变 SHA 镜像
      -> 通过检查后推广可部署 tag
-     -> v* tag 额外创建 GitHub Release 和 Host Updater 资产
+     -> v* tag 额外创建 GitHub Release，附带 Compose 和环境示例
 ```
 
 `quality.yml` 是可复用质量门禁，检查 Agent 域静态约束、完整后端 Go 测试、PostgreSQL/Redis 依赖测试、支付插件多架构 smoke、前端类型检查、lint、单元测试和 Chrome E2E。PR 连续推送时会取消过期检查；发布工作流调用时使用独立并发组，不会取消已经开始的发布。
@@ -271,11 +106,7 @@ push v* tag / 手动触发
 | `self-open-ai-canvas-backend` | `backend/Dockerfile` | amd64、arm64，分别在原生 Runner 构建 |
 | `self-open-ai-canvas-yingce-agent` | `yingce-agent/Dockerfile` | amd64、arm64 |
 
-构建阶段先推送不可变 `sha-<完整提交>-<架构>` 镜像，并记录各镜像 digest。全部质量检查成功后，才创建多架构 manifest 并推广 `sha-<完整提交>`、短 SHA 和版本 tag；手动在 `main` 上运行时也可推广 `latest`。服务器部署最终把镜像固定为 `@sha256:...`，不长期依赖可变 tag。
-
-推送 `v*` tag 时，发布 job 还会交叉编译 `open-ai-canvas-host-updater-linux-amd64` 和 `open-ai-canvas-host-updater-linux-arm64`，生成 `SHA256SUMS`，并把它们连同 `docker-compose.deploy.yml`、`docker-compose.external-services.yml` 和 `docker-compose.external-migrate.yml` 上传到 GitHub Release。
-
-Host Updater 的备份文件位于部署目录的 `backups/`（例如 `/root/self-open-ai-canvas/backups/`），状态文件位于 `/var/lib/open-ai-canvas-updater/state.json`。后台系统更新页面的当前版本读取部署目录 `.env` 中的 `CANVAS_IMAGE_TAG`；若页面显示“未识别”，先检查该键、`/etc/open-ai-canvas-updater.env` 中的 `CANVAS_UPDATER_INSTALL_DIR` / `CANVAS_UPDATER_ENV_FILE`，以及更新器服务日志。
+构建阶段先推送不可变 `sha-<完整提交>-<架构>` 镜像，并记录各镜像 digest。全部质量检查成功后，才创建多架构 manifest 并推广 `sha-<完整提交>`、短 SHA 和版本 tag；手动在 `main` 上运行时也可推广 `latest`。生产环境建议使用固定版本或镜像摘要。
 
 backend 镜像内部包含三个 Go 可执行文件：`yingce-backend`、`migrate-schema` 和 `migrate-sqlite-postgres`。前两个由长驻后端或一次性迁移容器使用；SQLite 到 PostgreSQL 迁移工具只由维护者在数据库迁移时手工调用。
 
@@ -344,80 +175,6 @@ CANVAS_WHISPER_BASE_URL=http://127.0.0.1:8082
 
 未配置时，字幕转写任务明确失败；不会影响一般画布生成、Agent 对话或 Skill 加载。whisper.cpp 可以部署在 backend 所在主机，也可作为单独内网服务，但其地址必须可被 backend 访问。
 
-## Host Updater 与回滚
-
-Host Updater 是运行在 Linux 宿主机 systemd 中的 `open-ai-canvas-host-updater`，不是容器。源码位于 `backend/cmd/host-updater` 与 `backend/internal/hostupdate`；Release 会发布 amd64 和 arm64 二进制及 `SHA256SUMS`。
-
-```text
-管理员浏览器
-  -> backend 管理 API
-  -> 带 token 的 Unix Socket
-  -> Host Updater
-  -> Docker Compose、备份、迁移和容器切换
-```
-
-业务 backend 不挂载 Docker Socket。它只通过 `/run/open-ai-canvas-updater/updater.sock` 与 updater 通信，且请求携带 `CANVAS_UPDATER_TOKEN`。
-
-更新顺序：检查 Release、下载并验证目标 Compose、预检、创建 PostgreSQL 与数据目录 ZIP 备份、拉取并验证镜像 digest、停止 web/backend/Agent、运行目标 `migrate-schema up`、更新 `.env` 的版本与 immutable image digest、启动目标服务并检查稳定窗口。managed 模式使用 Compose 内的 `postgres`；external 模式使用独立迁移 Compose 的 `db-tools` 容器访问 `DATABASE_URL`。状态和日志写入 `/var/lib/open-ai-canvas-updater/state.json`。
-
-迁移、启动或健康检查失败时会自动回滚：恢复旧 Compose 与 `.env`、验证备份、用 `pg_restore` 恢复 PostgreSQL、恢复数据目录、启动旧服务并再次验收。管理员可手动发起回滚，但必须同时存在上一版本与已验证备份；Updater 在运行中意外退出会进入 `manual_intervention`，不伪造成功。
-
-Host Updater 仅适用于官方 Release 镜像部署。源码构建服务器不能将其当作更新方案。
-
-### 官方 Release 升级步骤
-
-升级前登录服务器确认服务、更新器和磁盘空间正常：
-
-```bash
-cd /opt/open-ai-canvas
-sudo docker compose --env-file .env -f docker-compose.deploy.yml ps
-sudo systemctl status open-ai-canvas-updater
-sudo df -h
-```
-
-确认没有必须立即完成的大型生成任务后，以管理员身份进入“系统配置 -> 系统更新”：先执行“检查更新”，核对 Release 说明，再开始更新。Updater 只接受刚刚检查到的目标版本，不能任意输入镜像 tag。
-
-升级期间可观察：
-
-```bash
-sudo journalctl -u open-ai-canvas-updater -f
-sudo docker compose --env-file .env -f docker-compose.deploy.yml ps
-```
-
-升级完成后，除健康检查外还应实际验证登录、画布保存、资源访问、普通生成任务、Agent 对话及 SSE 事件流。Host Updater 会在迁移、启动或健康检查失败时自动回滚；手动回滚必须填写原因，且只能回到最近一次升级前、存在已验证备份的版本，不能直接任选历史 Release 降级。
-
-### 为既有 Release 部署补装 Updater
-
-仅当现有部署已经使用官方 Release 镜像、对应的 Compose 文件，且 `.env` 中 backend、web 和 Agent 镜像已固定为 GHCR digest 时，可补装。managed 部署使用：
-
-```bash
-cd /opt/open-ai-canvas
-curl -fsSL https://raw.githubusercontent.com/benxh1024/self-open-ai-canvas/main/scripts/install-host-updater.sh | sudo bash
-sudo docker compose --env-file .env -f docker-compose.deploy.yml \
-  up -d --no-deps --force-recreate backend
-```
-
-external 部署使用：
-
-```bash
-cd /opt/open-ai-canvas
-curl -fsSL https://raw.githubusercontent.com/benxh1024/self-open-ai-canvas/main/scripts/install-host-updater.sh \
-  | sudo bash
-```
-
-补装后通过后台检查更新。若部署来自自建源码、旧 SQLite 或自定义 Compose，先完成备份、数据库迁移和部署核对，不要直接安装更新器后尝试接管。
-
-### 源码部署升级步骤
-
-源码部署不由 Host Updater 保障。先自行备份 PostgreSQL、backend 数据目录、`.env` 和 Compose 文件；确认 Git 工作区没有未提交修改后，在安装目录运行：
-
-```bash
-cd /opt/open-ai-canvas
-sudo env REPOSITORY_REF=main bash scripts/install-server.sh
-```
-
-脚本会执行 `git pull --ff-only`、构建 `migrate`/backend/web/Agent 镜像，并启动 `deploy.yml + build.yml`。使用自定义分支或受控 tag 时，将 `REPOSITORY_REF=main` 替换为实际引用。若升级或 schema 迁移失败，恢复升级前备份；不得仅切回旧 backend 镜像。
-
 ## 组件拆分边界
 
 | 组件 | 可否独立部署 | 前提与边界 |
@@ -425,11 +182,10 @@ sudo env REPOSITORY_REF=main bash scripts/install-server.sh
 | web | 可以 | 静态 Nginx 可独立扩展；必须把 `/api`、SSE 和 WebSocket 代理到 backend |
 | backend | 可以横向扩展 | 多实例需共享 PostgreSQL、共享资源存储，并配置 Redis；不得暴露 8080 到公网 |
 | PostgreSQL | 可以托管或独立 | 是业务事实源；必须备份、监控连接数和磁盘，升级前保持可恢复 |
-| Redis | 可以托管或独立 | 用于跨实例协调与实时分发；无 Redis 时仅支持单 backend 的本地协调语义 |
+| Redis | 可以托管或独立 | 用于限流、并发和熔断协调，单实例也必须配置 |
 | yingce-agent | 可以独立扩展 | 需和 backend 网络互通，并由共享 token 鉴权；只能回调 backend 临时 bridge，不能直接访问数据库 |
 | whisper.cpp | 可以独立部署 | 仅转写功能依赖；backend 必须能访问其 `/inference`，应限制到内网 |
 | 对象存储 | 可以外置 | 必须保留资源归属、签名 URL 与删除引用检查合同 |
-| Host Updater | 不能容器化替代 | 需要宿主机 Docker、systemd、备份目录和 Unix Socket 权限 |
 
 不要将单独的 Agent 容器、数据库或 Redis 暴露在公网；也不要通过“远程 Agent 不可达时回退内嵌执行”实现高可用。正确策略是健康检查、容量规划、重试和明确失败，避免重复执行工具或收费步骤。
 
@@ -440,7 +196,7 @@ sudo env REPOSITORY_REF=main bash scripts/install-server.sh
 - 固定同一 Release 的 backend、web、yingce-agent 镜像与 Compose 文件。
 - 设置生产 CORS、HTTPS、公开基础地址，关闭公开注册。
 - 确认 PostgreSQL 备份和恢复演练，限制 `.env`、数据目录与备份文件权限。
-- 不暴露 backend、PostgreSQL、Redis、Agent 与 updater Socket。
+- 不暴露 backend、PostgreSQL、Redis与 Agent。
 - 若需参考媒体生成，验证外部模型能访问 `CANVAS_PUBLIC_BASE_URL` 签发的真实资源 URL。
 
 运行中：
@@ -452,14 +208,13 @@ sudo env REPOSITORY_REF=main bash scripts/install-server.sh
 
 升级与回退：
 
-- 受管部署从后台检查并发起更新，或检查 `open-ai-canvas-updater.service` 日志和状态文件。
-- 源码部署先自行创建 PostgreSQL 与数据目录备份，再执行目标 `migrate-schema up`；升级失败时恢复匹配版本的数据库备份，不能只切回旧 backend 镜像。
+- 升级前停止写入，备份 PostgreSQL、数据目录及 `.settings-key`。详见[镜像升级与回退](./system-update)。
 - SQLite 迁往 PostgreSQL 前停止写入、备份并验证迁移结果；不要直接覆盖旧 Compose 或数据卷。
 
 ## 相关文档
 
 - [本地开发](./local-development)
 - [数据库结构与迁移](./backend-database)
-- [在线更新与安全回退](./system-update)
+- [镜像升级与回退](./system-update)
 - [Agent 提示词策略](./agent-prompt-policy)
 - [HTTP API](./http-api)

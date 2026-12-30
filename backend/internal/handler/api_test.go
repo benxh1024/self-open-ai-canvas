@@ -66,6 +66,9 @@ func TestRegisterCanvasAPIExposesOpenAPIAndProjects(t *testing.T) {
 		"POST /api/admin/request-protocols/check":                           false,
 	}
 	for _, route := range router.Routes() {
+		if strings.HasPrefix(route.Path, "/api/admin/system-update") {
+			t.Errorf("obsolete host update route registered: %s %s", route.Method, route.Path)
+		}
 		key := route.Method + " " + route.Path
 		if _, exists := wanted[key]; exists {
 			wanted[key] = true
@@ -79,6 +82,9 @@ func TestRegisterCanvasAPIExposesOpenAPIAndProjects(t *testing.T) {
 
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/openapi.yaml", nil))
+	if strings.Contains(recorder.Body.String(), "/admin/system-update") {
+		t.Error("OpenAPI still advertises host update routes")
+	}
 	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), "openapi: 3.0.3") || !strings.Contains(recorder.Body.String(), "url: /api") {
 		t.Fatalf("openapi.yaml status=%d body=%s", recorder.Code, recorder.Body.String())
 	}

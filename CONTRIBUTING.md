@@ -5,8 +5,8 @@
 ## 开发环境
 
 - 前端：Bun、Vite、React、TypeScript。
-- 后端：Go、Gin、GORM、SQLite。
-- 本地全栈：`docker compose up -d --build`。
+- 后端：Go、Gin、GORM，运行时需要外部 PostgreSQL 和 Redis。
+- [本地开发](docs/content/docs/backend/local-development.mdx)请使用独立的开发数据库和 Redis。容器运行见[镜像部署](docs/content/docs/backend/operations-deployment.mdx)。
 
 不要提交 `.env`、数据库、数据目录、生成产物、编辑器配置或真实 API/OSS 密钥。新增配置项时只在 `.env.example` 中提供无敏感信息的说明。
 

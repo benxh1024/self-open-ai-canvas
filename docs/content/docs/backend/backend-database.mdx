@@ -95,7 +95,7 @@ description: 影策后端核心持久化表与状态边界
 - 输出和上传有流量上限，加密和磁盘复制使用固定缓冲，不将整库读入内存。PostgreSQL 全库读取和长快照仍有 I/O 与版本清理成本；流量限制不能保证数据库 CPU 固定上限，建议低峰执行。当前单份密文上限为 4 GiB，备份前检查临时磁盘空间。
 - 本地与远端分别保留最新 N 份成功备份；仅在新备份成功后淘汰旧成功副本。本地为 0 时，仍使用临时磁盘，必须上传并核对对象大小成功后才移除本地副本；仅本地模式不能设为 0。
 - 上传失败保留本次可恢复的本地密文，不清理旧成功备份；失败副本最多保留最近 3 份。远端删除失败保留定位信息与清理错误，后续重试，禁止整桶或按宽泛前缀删除。
-- 本地目录固定为数据目录下的 `database-backups/`，和资源迁移、系统更新回退备份隔离。Host Updater 归档数据目录时排除此目录，避免把定时备份再次打包。服务关闭会取消当前导出和上传。
+- 本地目录固定为数据目录下的 `database-backups/`。服务关闭会取消当前导出和上传，升级停服前应等待任务结束。
 - 多实例使用数据库记录与协调租约保证同一时间只有一个备份任务；只有配置了相同恢复密钥且已导出的节点才能领取任务。本地保留数按数据目录计算，远端按备份记录计算；多个独立数据目录需安全分发相同恢复密钥，不能在另一节点重新生成密钥替换原身份。
 
 ### 加密与离线恢复
@@ -299,7 +299,7 @@ SQLite 写事务与 PostgreSQL 行锁串行化同一对话的修订检查；读�
 
 新库的基线 `AutoMigrate` 已按模型声明创建该索引，但执行过基线迁移的旧库不会重跑它，仅更新模型无法补齐旧库。版本 95 显式补建缺失索引；若整张绑定表缺失则按当前模型创建。同名索引已存在时校验唯一性、两列组成及可仲裁条件：非唯一、列不符、部分索引，或 PostgreSQL 中无效、未就绪、延迟约束索引均明确报错，保留原索引与绑定且不记录版本 95，需先核对修复索引定义后重试；有效索引保持不变。若检测到重复的 `(resource_id, project_name)`，迁移明确报错并回滚，不自动删除或合并已有认证记录，也不写入版本 95 成功记录；应先备份并核对重复绑定的方舟素材 ID 与审核状态，再处理重复记录并重试。
 
-升级沿用部署实际的数据库配置：先备份，再执行新版本的 `migrate-schema up` 和 `migrate-schema verify`；受管 Compose 由独立 `migrate` 服务先完成升级，`CANVAS_AUTO_MIGRATE=true` 的部署由新后端启动时执行。不要修改旧迁移记录或校验和。SQLite 与 PostgreSQL 使用相同的复合唯一约束；仅重新启动未包含此迁移的旧版本不会修复缺索引问题。
+升级沿用部署实际的数据库配置：先备份，再执行新版本的 `migrate-schema up` 和 `migrate-schema verify`；部署使用独立 `migrate` 任务，宿主机开发可用 `CANVAS_AUTO_MIGRATE=true`。不要修改旧迁移记录或校验和。SQLite 与 PostgreSQL 使用相同的复合唯一约束；仅重新启动未包含此迁移的旧版本不会修复缺索引问题。
 
 ## 渠道网站与独立 Key（Schema 97）
 
@@ -654,7 +654,7 @@ Schema 45 新增 `upload_reservations`：`id`、`user_id`、`size`、`day`、`ex
 
 模型包复用 `resources` 表，`kind=live2d`、`provider=local`，ZIP 不解压到磁盘。该 kind 仅由验证后的管理员导入路径保留，普通上传不能声明它。外观配置中的模型 ID 参与删除引用检查；清除引用不删除资源。默认球仍可保留模型引用，便于切换。
 
-后端通过 GORM 管理 SQLite 与 PostgreSQL 表结构。结构变化由 `migrate-schema` 按版本顺序执行并写入 `schema_migrations`；受管生产部署在 Backend 启动前运行独立迁移服务，Backend 只校验当前 Schema 是否与二进制兼容。业务写路径必须通过 service 和 repository 的状态约束，不能直接依赖前端状态。
+运行环境使用 PostgreSQL，SQLite 仅用于测试与旧库搬迁。结构变化由 `migrate-schema` 按版本顺序执行并写入 `schema_migrations`；部署时在 Backend 启动前显式执行独立迁移任务，Backend 只校验当前 Schema 是否与二进制兼容。业务写路径必须通过 service 和 repository 的状态约束，不能直接依赖前端状态。
 
 ## 素材资源引用边界
 
@@ -749,31 +749,31 @@ Schema 45 新增 `upload_reservations`：`id`、`user_id`、`size`、`day`、`ex
 
 ```bash
 # 先下载实际发布的修复版本，再只读检查；不会启动后端。
-docker compose -f docker-compose.deploy.yml pull migrate backend web
-docker compose -f docker-compose.deploy.yml run --rm --no-deps migrate repair-asset-bytes
+docker compose -f docker-compose.external-services.yml pull backend web
+docker compose -f docker-compose.external-services.yml run --rm --no-deps migrate repair-asset-bytes
 ```
 
 审阅报告，确认可修复范围后再进入维护窗口。多副本/独立 worker 也必须全部停止写入。备份或校验失败时停止操作，不能继续执行修复：
 
 ```bash
-docker compose -f docker-compose.deploy.yml stop backend
+docker compose -f docker-compose.external-services.yml stop backend
 
 # 备份必须成功才可继续。备份含用户数据，限制权限，不上传或提交仓库。
 umask 077
 backup="asset-bytes-before-$(date +%Y%m%d-%H%M%S).dump"
-docker compose -f docker-compose.deploy.yml exec -T postgres \
-  sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > "$backup" || exit 1
-docker compose -f docker-compose.deploy.yml exec -T postgres pg_restore --list < "$backup" > /dev/null || exit 1
+# 在可访问外部数据库的维护机上使用已配置的 libpq 服务，确认指向实际应用库。
+pg_dump --dbname="service=canvas" -Fc > "$backup" || exit 1
+pg_restore --list < "$backup" > /dev/null || exit 1
 ```
 
 确认备份和检查均成功后执行写入，保留 JSON 报告：
 
 ```bash
-docker compose -f docker-compose.deploy.yml run --rm --no-deps migrate repair-asset-bytes --apply
-docker compose -f docker-compose.deploy.yml run --rm --no-deps migrate repair-asset-bytes
+docker compose -f docker-compose.external-services.yml run --rm --no-deps migrate repair-asset-bytes --apply
+docker compose -f docker-compose.external-services.yml run --rm --no-deps migrate repair-asset-bytes
 
 # 核查 repaired / unresolved，再恢复服务。
-docker compose -f docker-compose.deploy.yml up -d backend web
+docker compose -f docker-compose.external-services.yml up -d backend web
 ```
 
 若报告仍有 `unresolved`，需按素材 ID 核查实际文件大小及引用；不要批量填零，也不要把未解决记录删除。工具不访问外部 URL，不下载媒体。应用后让用户重新加载素材库验证；不会要求清空本地存储。若数据库更新失败或检测到并发修改，整批写入事务回滚，`repaired` 为零。已成功提交后的回滚应在隔离数据库恢复备份并核查，再选择性恢复相关记录；不要在恢复写入后直接覆盖整库，以免丢失后续数据。

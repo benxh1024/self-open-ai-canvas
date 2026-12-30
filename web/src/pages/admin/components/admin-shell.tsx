@@ -306,7 +306,6 @@ const adminNavigation: AdminNavigationGroup[] = [
                     { path: "/admin/settings/runtime-policy", label: "资源与策略", keywords: "资源 策略 并发 限流 配额 超时 worker" },
                     { path: "/admin/settings/response-interception", label: "响应拦截", keywords: "模型 响应 拦截 敏感词 错误替换" },
                     { path: "/admin/settings/third-party", label: "第三方参数", keywords: "第三方 参数 配置 密钥 LibTV" },
-                    { path: "/admin/settings/system-update", label: "系统更新", keywords: "系统 更新 升级 版本 回退 部署" },
                 ],
             },
         ],

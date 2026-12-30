@@ -1,6 +1,8 @@
 # CHANGELOG
 ## Unreleased
 
+- 部署统一使用外部 PostgreSQL 和 Redis，保留 `docker-compose.external-services.yml` 并将 `migrate` 合入其中。应用仅通过镜像升级，移除后台系统更新与宿主机更新器。旧实例请先阅读[切换与备份步骤](docs/content/docs/backend/system-update.mdx)。
+
 ## v1.9.4
 
 ### 创作首页与个人外观

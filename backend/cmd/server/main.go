@@ -21,7 +21,6 @@ import (
 	"yingce/backend/internal/logging"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/service"
-	"yingce/backend/internal/updaterclient"
 
 	"github.com/gin-gonic/gin"
 )
@@ -40,15 +39,14 @@ func main() {
 }
 
 func run(ctx context.Context) error {
+	if strings.TrimSpace(os.Getenv("REDIS_URL")) == "" {
+		return errors.New("必须配置外部 Redis 的 REDIS_URL")
+	}
 	dataDir := env("CANVAS_BACKEND_DATA_DIR", "data")
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		return err
 	}
-	db, err := database.Open(database.Config{
-		Driver:  env("CANVAS_DATABASE_DRIVER", "sqlite"),
-		DSN:     os.Getenv("DATABASE_URL"),
-		DataDir: dataDir,
-	})
+	db, err := database.OpenPostgresFromEnv()
 	if err != nil {
 		return err
 	}
@@ -76,9 +74,6 @@ func run(ctx context.Context) error {
 	repo := repository.New(db)
 	addr := env("CANVAS_BACKEND_ADDR", ":8080")
 	svc := service.New(repo, dataDir)
-	if updaterToken := strings.TrimSpace(os.Getenv("CANVAS_UPDATER_TOKEN")); updaterToken != "" {
-		svc.ConfigureUpdateManager(updaterclient.New(env("CANVAS_UPDATER_SOCKET", "/run/open-ai-canvas-updater/updater.sock"), updaterToken))
-	}
 	defer svc.Close()
 	if err := svc.ValidateRuntime(); err != nil {
 		return err

@@ -1,8 +1,7 @@
 # 使用宿主机或外部网络中的 PostgreSQL、Redis。
-# 与 docker-compose.deploy.yml 不同，本文件不会启动 postgres/redis 容器。
 services:
   yingce-agent:
-    image: ${CANVAS_YINGCE_AGENT_IMAGE:?请先配置 CANVAS_YINGCE_AGENT_IMAGE}
+    image: ${CANVAS_YINGCE_AGENT_IMAGE:-ghcr.io/benxh1024/self-open-ai-canvas-yingce-agent:${CANVAS_IMAGE_TAG:?请设置镜像版本 CANVAS_IMAGE_TAG}}
     environment:
       YINGCE_AGENT_TOKEN: ${YINGCE_AGENT_TOKEN:?请先配置至少 32 个字符的 YINGCE_AGENT_TOKEN}
       MAX_CONCURRENT_SESSIONS: ${YINGCE_AGENT_MAX_SESSIONS:-8}
@@ -38,8 +37,23 @@ services:
       - db-common-network
       - open-ai-network
 
+  # 迁移和应用使用同一后端镜像，普通 up 不执行迁移。
+  migrate:
+    profiles: ["migration"]
+    image: &backend-image ${CANVAS_BACKEND_IMAGE:-ghcr.io/benxh1024/self-open-ai-canvas-backend:${CANVAS_IMAGE_TAG:?请设置镜像版本 CANVAS_IMAGE_TAG}}
+    entrypoint: ["migrate-schema"]
+    command: ["up"]
+    environment:
+      CANVAS_DATABASE_DRIVER: postgres
+      DATABASE_URL: ${DATABASE_URL:?请先配置外部 PostgreSQL 的 DATABASE_URL}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - db-common-network
+      - open-ai-network
+
   backend:
-    image: ${CANVAS_BACKEND_IMAGE:?请先配置 CANVAS_BACKEND_IMAGE}
+    image: *backend-image
     environment:
       CANVAS_BACKEND_ADDR: ":8080"
       CANVAS_BACKEND_DATA_DIR: /data
@@ -49,16 +63,23 @@ services:
       DATABASE_URL: ${DATABASE_URL:?请先配置外部 PostgreSQL 的 DATABASE_URL}
       REDIS_URL: ${REDIS_URL:?请先配置外部 Redis 的 REDIS_URL}
       CANVAS_WORKER_CONCURRENCY: ${CANVAS_WORKER_CONCURRENCY:-3}
+      CANVAS_ASYNC_POLL_TRANSIENT_RETRIES: ${CANVAS_ASYNC_POLL_TRANSIENT_RETRIES:-0}
+      CANVAS_WHISPER_BASE_URL: ${CANVAS_WHISPER_BASE_URL:-}
+      CANVAS_FFMPEG_PATH: ${CANVAS_FFMPEG_PATH:-}
       CANVAS_CHANNEL_CONCURRENCY: ${CANVAS_CHANNEL_CONCURRENCY:-3}
       CANVAS_REGISTRATION_ENABLED: ${CANVAS_REGISTRATION_ENABLED:-false}
+      ENABLE_PROVIDER_PLUGINS: ${ENABLE_PROVIDER_PLUGINS:-false}
+      CANVAS_OIDC_ISSUER: ${CANVAS_OIDC_ISSUER:-}
+      CANVAS_OIDC_CLIENT_ID: ${CANVAS_OIDC_CLIENT_ID:-}
+      CANVAS_OIDC_CLIENT_SECRET: ${CANVAS_OIDC_CLIENT_SECRET:-}
+      CANVAS_OIDC_REDIRECT_URL: ${CANVAS_OIDC_REDIRECT_URL:-}
+      CANVAS_OIDC_ALLOWED_GROUP: ${CANVAS_OIDC_ALLOWED_GROUP:-}
       CANVAS_ALLOW_PRIVATE_UPSTREAMS: ${CANVAS_ALLOW_PRIVATE_UPSTREAMS:-false}
       CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS: ${CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS:-}
       CANVAS_MCP_ALLOWED_PRIVATE_HOSTS: ${CANVAS_MCP_ALLOWED_PRIVATE_HOSTS:-}
       CANVAS_CORS_ORIGINS: ${CANVAS_CORS_ORIGINS:-}
       CANVAS_PUBLIC_BASE_URL: ${CANVAS_PUBLIC_BASE_URL:-}
       CANVAS_WEB_INDEX_PATH: ${CANVAS_WEB_INDEX_PATH:-/srv/web/index.html}
-      CANVAS_UPDATER_SOCKET: /run/open-ai-canvas-updater/updater.sock
-      CANVAS_UPDATER_TOKEN: ${CANVAS_UPDATER_TOKEN:-}
       YINGCE_AGENT_URL: http://yingce-agent:8081
       YINGCE_AGENT_TOKEN: ${YINGCE_AGENT_TOKEN:?请先配置至少 32 个字符的 YINGCE_AGENT_TOKEN}
       YINGCE_AGENT_BRIDGE_HOST: backend
@@ -70,7 +91,6 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - ${CANVAS_DATA_PATH:-./backend-data}:/data
-      - ${CANVAS_UPDATER_SOCKET_DIR:-/run/open-ai-canvas-updater}:/run/open-ai-canvas-updater
       - ${CANVAS_WEB_DATA_PATH:-./web-data}:/srv/web:ro
     mem_limit: ${CANVAS_BACKEND_MEMORY_LIMIT:-4g}
     cpus: ${CANVAS_BACKEND_CPUS:-2}
@@ -90,7 +110,7 @@ services:
     stop_grace_period: ${CANVAS_SHUTDOWN_TIMEOUT:-10m}
 
   web:
-    image: ${CANVAS_WEB_IMAGE:?请先配置 CANVAS_WEB_IMAGE}
+    image: ${CANVAS_WEB_IMAGE:-ghcr.io/benxh1024/self-open-ai-canvas-web:${CANVAS_IMAGE_TAG:?请设置镜像版本 CANVAS_IMAGE_TAG}}
     ports:
       - "${CANVAS_HTTP_PORT:-3000}:3000"
     volumes:

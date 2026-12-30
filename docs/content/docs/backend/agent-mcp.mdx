@@ -127,7 +127,7 @@ PostgreSQL 多实例使用共享协调器和事务锁，SQLite 本地使用进�
 
 ## 运行时资源与维护
 
-`docker-compose.deploy.yml` 为 Agent 设置只读根文件系统、移除所有 capabilities、禁止提权，并使用有上限的 `/tmp`。backend 保留资源处理和既有插件需要的能力，单独限制 CPU、内存和进程数。
+`docker-compose.external-services.yml` 为 Agent 设置只读根文件系统、移除所有 capabilities、禁止提权，并使用有上限的 `/tmp`。backend 保留资源处理和既有插件需要的能力，单独限制 CPU、内存和进程数。
 
 | 配置 | 默认值 | 作用 |
 | --- | --- | --- |

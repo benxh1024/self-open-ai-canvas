@@ -20,15 +20,8 @@ func main() {
 	bundled := flag.Bool("bootstrap-bundled", false, "initialize the offline knowledge snapshot without overwriting existing records")
 	adminID := flag.String("admin", "", "existing administrator ID, required for writes")
 	flag.Parse()
-	if os.Getenv("DATABASE_URL") == "" && os.Getenv("CANVAS_BACKEND_DATA_DIR") == "" {
-		log.Fatal("explicit database location required")
-	}
-	driver := os.Getenv("CANVAS_DATABASE_DRIVER")
-	if driver == "" {
-		driver = "sqlite"
-	}
 	dir := os.Getenv("CANVAS_BACKEND_DATA_DIR")
-	db, err := database.Open(database.Config{Driver: driver, DSN: os.Getenv("DATABASE_URL"), DataDir: dir})
+	db, err := database.OpenPostgresFromEnv()
 	if err != nil {
 		log.Fatal(err)
 	}

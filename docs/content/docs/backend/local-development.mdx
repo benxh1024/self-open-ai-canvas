@@ -14,48 +14,20 @@ description: 在宿主机启动影策前后端开发服务
 宿主机开发查看运行后端的终端；Docker 查看实际使用的 Compose 文件中的 `backend` 服务，例如：
 
 ```bash
-docker compose -f docker-compose.deploy.yml logs --since=15m -f backend
+docker compose -f docker-compose.external-services.yml logs --since=15m -f backend
 ```
 
-本地构建和热更新开发分别将文件名换成 `docker-compose.local.yml` 或 `docker-compose.dev.yml`。代码修改后需要运行新构建的后端，旧容器不会自动增加这些日志。
+上述命令适用于已部署的容器。宿主机调试时直接查看后端终端输出。
 
 ## Compose 公网资源地址
 
-`docker-compose.yml`、`docker-compose.dev.yml`、`docker-compose.local.yml`、`docker-compose.server.yml` 和 `docker-compose.deploy.yml` 均将 `.env` 中的 `CANVAS_PUBLIC_BASE_URL` 传入后端。使用本地文件存储且上游模型需要读取参考素材时，将它设为上游能访问的 HTTPS 站点根地址（例如 `https://canvas.example.com`，不要附加 `/api`）；存储设置中的公网访问地址优先于该环境变量。
+`docker-compose.external-services.yml` 将 `.env` 中的 `CANVAS_PUBLIC_BASE_URL` 传入后端。使用本地文件存储且上游模型需要读取参考素材时，将它设为上游能访问的 HTTPS 站点根地址（例如 `https://canvas.example.com`，不要附加 `/api`）；存储设置中的公网访问地址优先于该环境变量。
 
 修改后需要重新创建后端容器，单纯重启旧容器不会更新环境变量。未配置时保持空值并由资源请求强校验，不会自动采用容器内网地址；这项设置不放宽出站 SSRF 校验，也不应为此开放数据库或后端端口。只做本地界面开发且不向模型提交资源时可以不设置。部署后仍需验证真实资源 URL 能被目标供应商读取，健康检查不能替代该验证。
 
-## 一键启动（Windows PowerShell）
-
-在仓库根目录执行：
-
-```powershell
-.\scripts\start-local.ps1
-```
-
-脚本会：
-
-- 使用 `.local/project-workbench-debug` 作为后端 SQLite 开发数据目录；
-- 创建 `.local/cache/go-build` 和 `.local/cache/go-mod` 缓存目录；
-- 首次启动时，如果 `web/node_modules` 不存在，执行 `bun install --frozen-lockfile`；
-- 需要 Node.js `>= 22.19`；首次启动时，如果 Pi Agent runtime 依赖不存在，执行 `npm ci --omit=dev --ignore-scripts`；
-- 打开两个 PowerShell 窗口，分别运行后端和前端；
-- 将前端 `/api` 请求代理到 `http://127.0.0.1:8080`。
-
-启动后访问 [http://localhost:3000](http://localhost:3000)。后端健康检查地址是 [http://127.0.0.1:8080/api/health](http://127.0.0.1:8080/api/health)。
-
-脚本使用固定的本地开发端口：前端 `3000`，后端 `8080`。如果端口被占用，脚本会先退出，不会关闭已有进程。请分别在两个开发窗口中按 `Ctrl+C` 停止服务。
-
-如果 PowerShell 的执行策略阻止脚本运行，可以只对当前进程临时放行：
-
-```powershell
-Set-ExecutionPolicy -Scope Process Bypass
-.\scripts\start-local.ps1
-```
-
 ## 手工启动
 
-后端：
+先在当前终端导出 `DATABASE_URL` 和 `REDIS_URL`，分别指向独立开发环境的 PostgreSQL 与 Redis。服务不读取 `.env` 文件。不要使用生产连接串，开发启动默认会迁移数据库。需要 Go 1.25、Node.js 22.19 或更高版本和 Bun。
 
 ```bash
 mkdir -p .local/project-workbench-debug .local/cache/go-build .local/cache/go-mod
@@ -65,8 +37,8 @@ cd ../../..
 cd backend
 CANVAS_BACKEND_ADDR=127.0.0.1:8080 \
 CANVAS_BACKEND_DATA_DIR=../.local/project-workbench-debug \
-GOCACHE=../.local/cache/go-build \
-GOMODCACHE=../.local/cache/go-mod \
+GOCACHE="$PWD"/../.local/cache/go-build \
+GOMODCACHE="$PWD"/../.local/cache/go-mod \
 go run ./cmd/server
 ```
 
@@ -130,14 +102,3 @@ curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8082/
 curl -s -X POST http://127.0.0.1:8082/inference \
   -F 'file=@sample.wav' -F 'response_format=verbose_json'
 ```
-
-## Docker 开发
-
-需要容器化热更新时，在仓库根目录执行：
-
-```bash
-LOCAL_UID=$(id -u) LOCAL_GID=$(id -g) \
-  docker compose -f docker-compose.dev.yml up --build
-```
-
-Docker 开发编排也使用 `.local/project-workbench-debug`，并默认暴露前端 `3000` 和后端 `8080`。端口冲突时，可通过 `CANVAS_WEB_HOST_PORT` 和 `CANVAS_BACKEND_HOST_PORT` 调整宿主机端口。

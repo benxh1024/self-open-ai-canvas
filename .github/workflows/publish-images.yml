@@ -28,6 +28,23 @@ jobs:
       owner: ${{ steps.info.outputs.owner }}
     steps:
       - uses: actions/checkout@v4
+      - name: Check image deployment
+        env:
+          COMPOSE_FILE: docker-compose.external-services.yml
+          CANVAS_IMAGE_TAG: compose-check
+          DATABASE_URL: postgresql://db.invalid/canvas
+          REDIS_URL: redis://cache.invalid/0
+          YINGCE_AGENT_TOKEN: compose-check-only-no-runtime-connection
+        run: |
+          docker compose config --format json | jq -e '
+            (.services | keys) == ["backend", "web", "yingce-agent"] and
+            all(.services[]; (.image | endswith(":compose-check")) and (has("build") | not))
+          '
+          docker compose --profile migration config --format json | jq -e '
+            .services.migrate.image == .services.backend.image and
+            .services.migrate.environment.DATABASE_URL == .services.backend.environment.DATABASE_URL and
+            .services.backend.environment.REDIS_URL == env.REDIS_URL
+          '
       - id: info
         name: Validate release metadata
         env:
@@ -182,24 +199,11 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: backend/go.mod
-          cache-dependency-path: backend/go.sum
-      - name: Build Host Updater
-        working-directory: backend
-        shell: bash
-        run: |
-          mkdir -p ../dist
-          for arch in amd64 arm64; do
-            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "../dist/open-ai-canvas-host-updater-linux-$arch" ./cmd/host-updater
-          done
-          cd ../dist
-          sha256sum open-ai-canvas-host-updater-linux-* > SHA256SUMS
       - name: Prepare release notes
         shell: bash
         run: |
+          mkdir -p dist
+          cp .env.example dist/env.example
           version="$GITHUB_REF_NAME"
           awk -v heading="## $version" '
             $0 == heading { found=1; next }
@@ -220,14 +224,7 @@ jobs:
           else
             latest_args+=(--latest)
           fi
-          assets=(
-            dist/open-ai-canvas-host-updater-linux-amd64
-            dist/open-ai-canvas-host-updater-linux-arm64
-            dist/SHA256SUMS
-            docker-compose.deploy.yml
-            docker-compose.external-services.yml
-            docker-compose.external-migrate.yml
-          )
+          assets=(docker-compose.external-services.yml dist/env.example)
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber
           else

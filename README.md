@@ -158,68 +158,21 @@
 
 ## 快速开始
 
-### 环境要求
+影策通过 Docker Compose 运行 Web、Backend 和独立 Agent，需预先准备外部 PostgreSQL 和 Redis。部署目录只需要 [Compose 文件](docker-compose.external-services.yml) 和由 [.env.example](.env.example) 创建的 `.env`。
 
-- [Bun](https://bun.sh/)：前端和文档站
-- [Go 1.25](https://go.dev/)：后端
-- Docker Compose：仅在使用容器开发时需要
-
-### 宿主机启动
+首次部署时填写 `CANVAS_IMAGE_TAG`（已发布的版本号，去掉开头的 v）、`DATABASE_URL`、`REDIS_URL` 和 `YINGCE_AGENT_TOKEN`（用 `openssl rand -hex 32` 生成）。设置站点域名和 CORS，确保后端容器的 app 用户可写 `./backend-data`。详细步骤见[部署指南](docs/content/docs/backend/operations-deployment.mdx)。
 
 ```bash
-git clone https://github.com/benxh1024/self-open-ai-canvas.git
-cd self-open-ai-canvas
-
-# 使用 Git 忽略的目录保存本地开发数据和缓存
-mkdir -p .local/project-workbench-debug .local/cache/go-build .local/cache/go-mod
-
-# Pi Agent runtime（需要 Node.js >= 22.19；仅首次或 package-lock.json 更新后执行）
-cd backend/agent-runtime/pi
-npm ci --omit=dev --ignore-scripts
-cd ../../..
-
-# 终端一：后端
-cd backend
-CANVAS_BACKEND_ADDR=127.0.0.1:8080 \
-CANVAS_BACKEND_DATA_DIR=../.local/project-workbench-debug \
-GOCACHE=../.local/cache/go-build \
-GOMODCACHE=../.local/cache/go-mod \
-go run ./cmd/server
-
-# 终端二：前端
-cd ../web
-bun install --frozen-lockfile
-bun run dev
+docker network inspect db-common-network >/dev/null 2>&1 || docker network create db-common-network
+export COMPOSE_FILE=docker-compose.external-services.yml
+docker compose config --quiet &&
+docker compose pull &&
+docker compose run --rm migrate up &&
+docker compose run --rm migrate verify &&
+docker compose up -d --wait
 ```
 
-打开 <http://localhost:3000>。首次使用时注册管理员账号，并在设置中配置模型渠道。前端默认将 `/api` 代理到 `http://127.0.0.1:8080`；如需修改代理目标，可设置 `VITE_API_PROXY_TARGET`。
-
-Windows PowerShell 用户可在仓库根目录执行：
-
-```powershell
-.\scripts\start-local.ps1
-```
-
-### Docker 开发与本地构建
-
-以下命令用于本地开发或试运行。
-
-源码热更新：
-
-```bash
-LOCAL_UID=$(id -u) LOCAL_GID=$(id -g) \
-  docker compose -f docker-compose.dev.yml up --build
-```
-
-本地构建并运行 release 镜像：
-
-```bash
-docker compose -f docker-compose.local.yml up -d --build
-```
-
-热更新开发默认前端端口为 `3000`、后端端口为 `8080`；端口冲突时可通过 `CANVAS_WEB_HOST_PORT` 和 `CANVAS_BACKEND_HOST_PORT` 覆盖。本地构建编排只暴露 web 的 `3000`，后端留在容器网络内。
-
-更多本地开发说明（包括时间线字幕转写）见[本地开发文档](docs/content/docs/backend/local-development.mdx)。
+默认访问 <http://localhost:3000>。升级只需更换三项服务的镜像版本，停写备份并完成迁移后再启动。已有实例请先阅读[镜像升级与回退](docs/content/docs/backend/system-update.mdx)，尤其是此前使用内置数据库或固定镜像摘要的部署。源码调试见[本地开发](docs/content/docs/backend/local-development.mdx)。
 
 ## 架构概览
 
@@ -232,7 +185,7 @@ docker compose -f docker-compose.local.yml up -d --build
           ▼
 后端（backend/）
   ├─ Gin handler -> service -> repository/model
-  ├─ SQLite（本地）或 PostgreSQL + Redis（部署）
+  ├─ 外部 PostgreSQL + Redis
   ├─ 异步任务 worker、权限、资源存储和模型中转
   └─ provider / outbound -> 外部模型渠道
 ```
@@ -254,7 +207,7 @@ docker compose -f docker-compose.local.yml up -d --build
 
 ### 文档导航
 
-- [快速开始](docs/content/docs/overview/quick-start.mdx)
+- [部署指南](docs/content/docs/backend/operations-deployment.mdx)
 - [功能清单](docs/content/docs/overview/features.mdx)
 - [代码功能地图](docs/content/docs/backend/code-map.mdx)
 - [本地开发](docs/content/docs/backend/local-development.mdx)

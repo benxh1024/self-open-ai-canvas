@@ -20,6 +20,16 @@ type Config struct {
 	DataDir string
 }
 
+// OpenPostgresFromEnv 是服务和运维命令的入口，防止旧配置误连本地 SQLite。
+func OpenPostgresFromEnv() (*gorm.DB, error) {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("CANVAS_DATABASE_DRIVER"))) {
+	case "", "postgres", "postgresql":
+		return Open(Config{Driver: "postgres", DSN: os.Getenv("DATABASE_URL")})
+	default:
+		return nil, errors.New("仅支持外部 PostgreSQL，请检查 CANVAS_DATABASE_DRIVER")
+	}
+}
+
 func Open(config Config) (*gorm.DB, error) {
 	driver := strings.ToLower(strings.TrimSpace(config.Driver))
 	if driver == "" {

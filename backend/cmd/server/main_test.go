@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,6 +13,25 @@ import (
 
 	"github.com/gin-gonic/gin"
 )
+
+func TestServerRequiresExternalServices(t *testing.T) {
+	t.Setenv("CANVAS_BACKEND_DATA_DIR", t.TempDir())
+	t.Setenv("CANVAS_DATABASE_DRIVER", "")
+	t.Setenv("DATABASE_URL", "")
+	t.Setenv("REDIS_URL", " ")
+	if err := run(context.Background()); err == nil || !strings.Contains(err.Error(), "REDIS_URL") {
+		t.Fatalf("missing Redis URL: %v", err)
+	}
+	t.Setenv("REDIS_URL", "redis://example.invalid:6379")
+	if err := run(context.Background()); err == nil || !strings.Contains(err.Error(), "DATABASE_URL") {
+		t.Fatalf("missing PostgreSQL URL: %v", err)
+	}
+	t.Setenv("CANVAS_DATABASE_DRIVER", "sqlite")
+	t.Setenv("DATABASE_URL", ":memory:")
+	if err := run(context.Background()); err == nil || !strings.Contains(err.Error(), "CANVAS_DATABASE_DRIVER") {
+		t.Fatalf("SQLite must be rejected: %v", err)
+	}
+}
 
 func TestEnsureBuiltinWorkbenchCatalogStartupWiring(t *testing.T) {
 	db, err := database.Open(database.Config{Driver: "sqlite", DSN: "file:workbench-startup?mode=memory&cache=shared"})

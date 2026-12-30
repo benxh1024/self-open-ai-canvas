@@ -169,9 +169,11 @@ test("admin navigation consolidates sibling pages into flat hub groups while pre
     expect(compacted).toContain('className="admin-nav-group-label"');
     expect(compacted).toContain('className="admin-hub-tabs-bar shrink-0"');
     expect(compacted).toContain("preloadAdminPath(tab.path)");
-    for (const path of ["/admin/logs", "/admin/login-logs", "/admin/users", "/admin/user-groups", "/admin/agent-lessons", "/admin/settings/system-update"]) {
+    for (const path of ["/admin/logs", "/admin/login-logs", "/admin/users", "/admin/user-groups", "/admin/agent-lessons"]) {
         expect(compacted).toContain(`path: "${path}"`);
     }
+    expect(shell).not.toContain("/admin/settings/system-update");
+    expect(router).not.toContain("settings/system-update");
     // 后台页面保持按路由懒加载，进入后台时不预取全部页面代码。
     expect(compacted).not.toContain("preloadAdminPages();");
     expect(router).toContain('const LogsPage = lazyAdminPage(() => import("@/pages/admin/logs/logs-page"));');

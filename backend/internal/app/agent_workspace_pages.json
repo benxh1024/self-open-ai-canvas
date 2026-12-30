@@ -51,7 +51,6 @@
   "arkAssets": {"path":"/admin/settings/ark-private-assets","title":"方舟私有素材"},
   "interception": {"path":"/admin/settings/response-interception","title":"响应拦截"},
   "thirdParty": {"path":"/admin/settings/third-party","title":"第三方服务"},
-  "updates": {"path":"/admin/settings/system-update","title":"系统更新"},
   "performance": {"path":"/admin/settings/system-performance","title":"系统性能"},
   "commerceAgent": {"path":"/admin/ecommerce/agent","title":"电商助手配置"},
   "commerceLibrary": {"path":"/admin/ecommerce/library","title":"电商知识库"},

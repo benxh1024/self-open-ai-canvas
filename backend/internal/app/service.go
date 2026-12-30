@@ -75,7 +75,6 @@ type Service struct {
 	routeHealthBlocked       map[string]time.Time
 	workers                  *platform.Worker
 	resourceThumbnails       resourceThumbnailWorker
-	updateManager            UpdateManager
 	readCachesOnce           sync.Once
 	concurrencyReadCache     *platform.BoundedReadCache[string, platform.RuntimeTaskPolicy]
 	textReplayReadCache      *platform.BoundedReadCache[textReplayCacheKey, *TextReplayResult]

@@ -1,29 +1,25 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
 
-func TestRequireExplicitLocationCoversBothRepairCommands(t *testing.T) {
-	for _, command := range []string{"repair-asset-bytes", "repair-canvas-resources"} {
-		t.Run(command, func(t *testing.T) {
-			t.Setenv("CANVAS_BACKEND_DATA_DIR", "")
-			t.Setenv("DATABASE_URL", "")
-			if err := requireExplicitLocation(command); err == nil {
-				t.Fatal("repair command without an explicit data location must be rejected")
+	"yingce/backend/internal/database"
+)
+
+func TestMigrationRequiresExternalPostgres(t *testing.T) {
+	t.Setenv("CANVAS_BACKEND_DATA_DIR", t.TempDir())
+	t.Setenv("DATABASE_URL", "")
+	for _, driver := range []string{"", "postgres", "postgresql", "sqlite"} {
+		t.Run("driver="+driver, func(t *testing.T) {
+			t.Setenv("CANVAS_DATABASE_DRIVER", driver)
+			want := "DATABASE_URL"
+			if driver == "sqlite" {
+				want = "CANVAS_DATABASE_DRIVER"
 			}
-			t.Setenv("CANVAS_BACKEND_DATA_DIR", "/tmp/explicit-data")
-			if err := requireExplicitLocation(command); err != nil {
-				t.Fatalf("explicit data directory rejected: %v", err)
-			}
-			t.Setenv("CANVAS_BACKEND_DATA_DIR", "")
-			t.Setenv("DATABASE_URL", "postgres://user:pass@example.invalid/db")
-			if err := requireExplicitLocation(command); err != nil {
-				t.Fatalf("explicit database URL rejected: %v", err)
+			if _, err := database.OpenPostgresFromEnv(); err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("expected error mentioning %s, got %v", want, err)
 			}
 		})
-	}
-	t.Setenv("CANVAS_BACKEND_DATA_DIR", "")
-	t.Setenv("DATABASE_URL", "")
-	if err := requireExplicitLocation("up"); err != nil {
-		t.Fatalf("non-repair command must not require an explicit data location: %v", err)
 	}
 }
