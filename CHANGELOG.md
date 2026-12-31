@@ -1,6 +1,8 @@
 # CHANGELOG
 ## Unreleased
 
+- 后台「系统设置 → 版本管理」可查看真实构建和数据库迁移状态，支持使用只读凭据检查私有仓库的最新正式版、查看发行说明并分步复制 GHCR 升级命令。
+
 - 部署统一使用外部 PostgreSQL 和 Redis，保留 `docker-compose.external-services.yml` 并将 `migrate` 合入其中。应用仅通过镜像升级，移除后台系统更新与宿主机更新器。旧实例请先阅读[切换与备份步骤](docs/content/docs/backend/system-update.mdx)。
 
 ## v1.9.4

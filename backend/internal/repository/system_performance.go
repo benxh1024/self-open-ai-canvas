@@ -44,6 +44,10 @@ type DatabaseRuntimeStats struct {
 	Postgres      *PostgresRuntimeStats `json:"postgres,omitempty"`
 }
 
+func (r *Repository) SchemaStatus(ctx context.Context) (database.SchemaStatus, error) {
+	return database.ReadSchemaStatus(r.db.WithContext(ctx))
+}
+
 func (r *Repository) DatabaseRuntimeStats(ctx context.Context) (DatabaseRuntimeStats, error) {
 	result := DatabaseRuntimeStats{Driver: r.Dialect(), Schema: database.SchemaStatus{Expected: database.CurrentSchemaVersion}}
 	sqlDB, err := r.db.DB()
@@ -57,7 +61,7 @@ func (r *Repository) DatabaseRuntimeStats(ctx context.Context) (DatabaseRuntimeS
 	result.Connected = true
 	result.LatencyMs = max(1, time.Since(started).Milliseconds())
 	result.Pool = databasePoolStats(sqlDB.Stats())
-	if schema, schemaErr := database.ReadSchemaStatus(r.db.WithContext(ctx)); schemaErr == nil {
+	if schema, schemaErr := r.SchemaStatus(ctx); schemaErr == nil {
 		result.Schema = schema
 	}
 	if result.Driver == "postgres" {

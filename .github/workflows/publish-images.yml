@@ -55,6 +55,9 @@ jobs:
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             [[ "$version" == "$GITHUB_REF_NAME" ]] || { echo "VERSION=$version does not match tag $GITHUB_REF_NAME" >&2; exit 1; }
             grep -Fqx "## $version" CHANGELOG.md || { echo "CHANGELOG.md is missing ## $version" >&2; exit 1; }
+          else
+            # 分支镜像与正式发布可共享 VERSION，版本管理页需要区分两者。
+            version="${version}-dev.${GITHUB_SHA:0:7}"
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "image_tag=${version#v}" >> "$GITHUB_OUTPUT"

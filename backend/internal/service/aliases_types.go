@@ -90,6 +90,7 @@ type (
 	AdminStorageResourceView               = app.AdminStorageResourceView
 	AdminStorageStats                      = app.AdminStorageStats
 	AdminSystemPerformance                 = app.AdminSystemPerformance
+	AdminVersionInfo                       = app.AdminVersionInfo
 	AdminTaskPage                          = app.AdminTaskPage
 	AdminUser                              = app.AdminUser
 	AdminUserDetail                        = app.AdminUserDetail

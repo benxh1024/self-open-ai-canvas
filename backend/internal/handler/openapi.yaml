@@ -49,6 +49,22 @@ tags:
   - name: discover
     description: 发现广场公开浏览、点赞、模板复刻与管理员上架管理
 paths:
+  /admin/version:
+    get:
+      tags: [admin]
+      summary: 管理员读取本机构建、数据库版本和私有仓库最新正式版
+      responses:
+        '200': { description: 'data 含 build、schema、repository、status 和可选的 checkedAt、latest（tag、publishedAt、notes）。正式版检查成功缓存 6 小时，失败缓存 1 分钟。' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /admin/version/check:
+    post:
+      tags: [admin]
+      summary: 管理员手动刷新最新正式版，只查询发布信息
+      responses:
+        '200': { description: '同 GET /admin/version。检查不可用时 status 给出原因，仍返回本机信息。' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
   /user-data/appearance:
     parameters:
       - { $ref: '#/components/parameters/ExpectedHistoryUser' }

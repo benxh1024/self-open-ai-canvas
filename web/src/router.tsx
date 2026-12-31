@@ -58,6 +58,7 @@ const ThirdPartySettingsPage = lazyAdminPage(() => import("@/pages/admin/setting
 const WorkbenchToolsPage = lazyAdminPage(() => import("@/pages/admin/workbench-tools/workbench-tools-page"));
 const PoseLibraryAdminPage = lazyAdminPage(() => import("@/pages/admin/pose-library/pose-library-page"));
 const SystemPerformancePage = lazyAdminPage(() => import("@/pages/admin/settings/system-performance-page"));
+const VersionManagementPage = lazyAdminPage(() => import("@/pages/admin/settings/version-management-page"));
 const StoryboardPromptsPage = lazyAdminPage(() => import("@/pages/admin/storyboard-prompts/storyboard-prompts-page"));
 const AdminFeedbacksPage = lazyAdminPage(() => import("@/pages/admin/feedbacks/feedbacks-page"));
 const UsersPage = lazyAdminPage(() => import("@/pages/admin/users/users-page"));
@@ -94,6 +95,7 @@ registerAdminRoutePreloaders({
     "/admin": AnalyticsPage,
     "/admin/traffic": TrafficPage,
     "/admin/settings/system-performance": SystemPerformancePage,
+    "/admin/settings/version": VersionManagementPage,
     "/admin/logs": LogsPage,
     "/admin/login-logs": LoginLogsPage,
     "/admin/email-logs": EmailLogsPage,
@@ -412,6 +414,7 @@ const routes: RouteObject[] = [
                     { path: "settings/response-interception", element: <ResponseInterceptionSettingsPage /> },
                     { path: "settings/third-party", element: <ThirdPartySettingsPage /> },
                     { path: "settings/system-performance", element: <SystemPerformancePage /> },
+                    { path: "settings/version", element: <VersionManagementPage /> },
                     { path: "settings/libtv", element: <Navigate to="/admin/settings/third-party" replace /> },
                 ],
             },

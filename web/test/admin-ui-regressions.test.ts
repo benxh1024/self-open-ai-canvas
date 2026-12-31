@@ -174,6 +174,8 @@ test("admin navigation consolidates sibling pages into flat hub groups while pre
     }
     expect(shell).not.toContain("/admin/settings/system-update");
     expect(router).not.toContain("settings/system-update");
+    expect(shell).toContain('path: "/admin/settings/version"');
+    expect(router).toContain('path: "settings/version", element: <VersionManagementPage />');
     // 后台页面保持按路由懒加载，进入后台时不预取全部页面代码。
     expect(compacted).not.toContain("preloadAdminPages();");
     expect(router).toContain('const LogsPage = lazyAdminPage(() => import("@/pages/admin/logs/logs-page"));');

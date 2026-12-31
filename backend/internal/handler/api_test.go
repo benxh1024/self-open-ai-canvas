@@ -29,6 +29,8 @@ func TestRegisterCanvasAPIExposesOpenAPIAndProjects(t *testing.T) {
 		"GET /api/admin/settings/captcha":                                   false,
 		"PATCH /api/admin/settings/captcha":                                 false,
 		"GET /api/admin/settings/database-backup":                           false,
+		"GET /api/admin/version":                                            false,
+		"POST /api/admin/version/check":                                     false,
 		"PATCH /api/admin/settings/database-backup":                         false,
 		"POST /api/admin/settings/database-backup/test-storage":             false,
 		"POST /api/admin/database-backups/key":                              false,

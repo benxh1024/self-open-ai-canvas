@@ -5,6 +5,15 @@ description: 信封、错误码与 OpenAPI
 
 # HTTP API 合同
 
+## 管理员版本信息
+
+`GET /api/admin/version` 读取本机信息并按需获取最新正式版。`POST /api/admin/version/check` 强制刷新，不接收仓库地址或凭据。两个接口均要求管理员登录，匿名返回 401，普通用户返回 403，响应禁止浏览器或共享缓存存储。
+
+返回的 `data` 含 `build`、`schema`、`repository` 和检查状态 `status`。已检查时含 `checkedAt`，取得正式版时含 `latest.tag`、`latest.publishedAt` 和纯文本 `latest.notes`。本机信息可用时，远端检查结果在 `status` 单独表达。
+
+- `current`、`available`、`ahead`、`development` 分别表示同版、有新版、领先正式版、开发或预发布构建。
+- `unconfigured`、`unauthorized`、`not_found`、`rate_limited`、`invalid_release`、`unavailable` 分别表示未配置、授权失败、不可见或未发布、限流、发布信息异常、服务不可达。响应不透传上游错误正文或令牌。
+
 ## 用户外观
 
 `GET /api/user-data/appearance` 返回当前登录账号的日夜背景和助手选择。`PATCH` 同路径接受部分更新并返回完整设置，支持 `X-Canvas-Expected-User`。日间使用 `backgroundResourceId`、`backgroundColor` 或 `backgroundPresetId`，夜间对应 `darkBackgroundResourceId`、`darkBackgroundColor` 或 `darkBackgroundPresetId`。同一时段每次只传一个字段，空字符串恢复站点默认；纯色为 `#RRGGBB`，预设为字符串 `1` 到 `7`。`nightBackgroundDimmed` 单独控制夜间压暗。响应中的两个媒体类型字段由服务端从资源记录确定。

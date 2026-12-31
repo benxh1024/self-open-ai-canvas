@@ -24,6 +24,16 @@ docker compose config --quiet && docker compose config --images
 docker compose pull
 ```
 
+## 私有仓库版本检查（可选）
+
+管理后台「系统设置 → 版本管理」读取后端实际构建与数据库迁移状态。只有管理员可通过此页查看私有仓库的发行说明。配置前请确认站点管理员均有权阅读这些内容。
+
+1. 在 [GitHub 的 Fine-grained tokens 设置](https://github.com/settings/personal-access-tokens/new) 创建有期限的令牌。仅选择 `benxh1024/self-open-ai-canvas`，将仓库权限 **Contents** 设置为 **Read-only**，保留 GitHub 默认的 Metadata 读取权限。
+2. 在服务器部署目录的 `.env` 中设置 `CANVAS_GITHUB_RELEASE_TOKEN`。不要将令牌提交到 Git、填入前端变量或贴到日志中。此令牌用于读取 Releases，拉取私有 GHCR 镜像仍需单独登录 Docker。
+3. 首次部署按下文启动。已有实例要先使用包含该变量的新版 Compose 及对应镜像，保留原网络和挂载。仅轮换令牌时，等待任务完成后在原 Compose 环境执行 `docker compose up -d --no-deps --force-recreate --wait backend`。普通 restart 不会重读环境变量。
+
+留空时仍可查看本机状态。配置后，打开页面时会按需访问 `api.github.com`。每个后端进程缓存成功结果 6 小时、失败结果 1 分钟。「检查更新」会跳过缓存。若显示未找到正式版，请同时核对令牌的仓库范围和 Release 是否已正式发布。
+
 ## 首次启动
 
 默认后端数据目录为 `./backend-data`。请在启动前创建目录并确保镜像内的 app 用户可读写。以下命令只适用于全新安装且使用默认目录的实例，已存在的目录不要直接改属主。
@@ -83,6 +93,8 @@ web 将前端产物发布到 `CANVAS_WEB_DATA_PATH`（默认 `./web-data`），b
 ## 构建与发布自动化
 
 容器镜像由 GitHub Actions 构建并发布到 GHCR。
+
+从分支手动构建时，构建版本附加 `-dev.短提交号`，镜像引用仍使用 `sha-提交号`。正式发布使用与 VERSION 一致的 v 开头标签。
 
 ```text
 Pull Request

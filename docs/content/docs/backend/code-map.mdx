@@ -5,6 +5,11 @@ description: 从产品功能快速定位主要代码入口
 
 # 代码功能地图
 
+## 后台版本管理
+
+- `web/src/pages/admin/settings/version-management-page.tsx` 展示版本、发布说明和分步升级指引，接口位于 `web/src/services/api/admin-version.ts`。
+- `backend/internal/handler/admin_version.go` 注册管理员查询与刷新接口，`internal/app/admin_version.go` 负责权限、GitHub Releases 查询、缓存和版本比较。数据库校验复用 `internal/database.ReadSchemaStatus`。
+
 ## 画布双模式迁移
 
 - `internal/canvastransfer/`：统一清单、依赖闭包、敏感信息清理、身份重写、ZIP 校验与画布合并。
