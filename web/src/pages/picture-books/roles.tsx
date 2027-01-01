@@ -46,10 +46,10 @@ export function RoleForm({ user, role, source, manage, onSaved, onClose }: { use
             assertCurrentUserSession(session);
             client.setQueryData<RoleCard[]>(key(user), (previous) => (!role ? [saved, ...(previous ?? [])] : previous?.map((r) => (r.id === saved.id ? { ...saved, books: r.books } : r))));
             void client.invalidateQueries({ queryKey: key(user) });
-            if (!role) {
-                void client.invalidateQueries({ queryKey: ["asset-library"] });
-                void client.invalidateQueries({ queryKey: ["picture-books", user, "characters"] });
-            }
+            void client.invalidateQueries({ queryKey: ["asset-library"] });
+            void client.invalidateQueries({ queryKey: ["picture-books", user, "characters"] });
+            void client.invalidateQueries({ queryKey: ["characters"] });
+            void client.invalidateQueries({ queryKey: ["character-studio", saved.id] });
             onSaved(saved);
         },
     });
@@ -80,7 +80,7 @@ export function RoleForm({ user, role, source, manage, onSaved, onClose }: { use
             keyboard={!pending}
             cancelButtonProps={{ disabled: pending }}
             confirmLoading={save.isPending}
-            okButtonProps={{ disabled: !profile.name.trim() || !profile.look.trim() || tooLong || pending }}
+            okButtonProps={{ disabled: !!profile.speechVoiceId || !profile.name.trim() || !profile.look.trim() || tooLong || pending }}
             onOk={() => save.mutate(profile)}
         >
             <div className="pb-role-form">
@@ -101,7 +101,7 @@ export function RoleForm({ user, role, source, manage, onSaved, onClose }: { use
                 {source && (
                     <>
                         <small>
-                            来自基础档案第 {source.character.version} 版。请核对适合孩子的设定，保存只更新绘本用的版本。{role && "保留原绘本参考图，可在下面更换。"}
+                            来自基础档案第 {source.character.version} 版。请核对适合孩子的设定，声音与基础档案共用。{role && "保留原绘本参考图，可在下面更换。"}
                         </small>
                         {!profile.look.trim() && <p role="status">请先补充角色外貌。用一句话写出最容易认出它的特征，例如耳朵的形状或围巾的颜色。</p>}
                         {role && (
@@ -180,7 +180,7 @@ export function RoleForm({ user, role, source, manage, onSaved, onClose }: { use
                     <Input disabled={pending} value={profile.relations} maxLength={200} placeholder="栗栗的好朋友" onChange={(e) => set({ ...profile, relations: e.target.value })} />
                 </label>
                 <RoleVoice user={user} profile={profile} change={set} disabled={pending} />
-                <small>{role ? "只更新绘本设定，基础档案和已有作品保持原样。" : source ? "保存后即可用这位角色创作绘本。" : "保存时会在个人素材库建立基础档案，画布和短剧也可以使用。"}</small>
+                <small>{role ? "外貌和性格只更新绘本设定。修改声音会同步到角色基础档案，已保存的绘本保持原样。" : source ? "保存后即可用这位角色创作绘本。" : "保存时会在个人素材库建立基础档案，画布和短剧也可以使用。"}</small>
                 {(upload.error || save.error) && <p role="alert">{(upload.error ?? save.error)?.message}</p>}
             </div>
         </AppModal>

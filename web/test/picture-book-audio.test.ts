@@ -3,6 +3,18 @@ import { balanceSpeech, defaultPause, joinSpeech, styleSpeech } from "../src/pag
 import { presetStyle } from "../src/pages/picture-books/reading-styles";
 
 const rate = 8000;
+
+test("去掉静音后孤立的句尾爆音，保留正常尾音、连续发声和单个短句", () => {
+    const input = new Float32Array(rate).fill(0.08, 0, 5600);
+    const clean = balanceSpeech(input.slice(), rate);
+    input.fill(0.4, 7440, 7840);
+    const fixed = balanceSpeech(input.slice(), rate);
+    expect(fixed.samples.length).toBe(clean.samples.length);
+    expect(fixed.samples[2000]).toBeCloseTo(clean.samples[2000], 6);
+    expect(balanceSpeech(input.slice().fill(0.08, 7440, 7840), rate).samples.length).toBeGreaterThan(7400);
+    expect(balanceSpeech(input.slice().fill(0.08, 5600, 7440), rate).samples.length).toBeGreaterThan(7400);
+    expect(balanceSpeech(input.slice().fill(0, 0, 5600), rate).samples.length).toBeGreaterThan(0);
+});
 function sample(level: number) {
     const mono = new Float32Array(4 * rate);
     mono.fill(level, rate, rate * 1.5);

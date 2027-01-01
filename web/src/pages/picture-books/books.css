@@ -646,6 +646,118 @@
 .pb-progress progress {
     margin: 0 auto 12px;
 }
+.pb-completion,
+.pb-completion fieldset {
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.pb-completion {
+    display: flex;
+    flex-direction: column;
+    max-height: clamp(330px, 100dvh - 166px, 820px);
+}
+.pb-completion-options {
+    min-height: 0;
+    display: grid;
+    gap: 10px;
+    min-width: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 4px 8px 4px 2px;
+}
+.pb-completion legend {
+    padding-bottom: 12px;
+    font-size: var(--fs-heading);
+    font-weight: 600;
+}
+.pb-completion small {
+    font-size: var(--fs-caption);
+    color: var(--muted-foreground);
+}
+.pb-completion-modes {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+}
+.pb-completion-modes button {
+    display: grid;
+    justify-items: center;
+    align-content: start;
+    gap: 5px;
+    padding: 12px 4px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    cursor: pointer;
+}
+.pb-completion-modes button[aria-pressed="true"] {
+    color: var(--primary);
+    border-color: currentColor;
+    background: color-mix(in oklab, var(--primary) 7%, var(--surface));
+}
+.pb-completion-modes button:focus-visible {
+    outline: 2px solid var(--primary);
+}
+.pb-completion .ant-select {
+    min-width: 0;
+    width: 100%;
+}
+.pb-completion summary {
+    cursor: pointer;
+    font-weight: 600;
+}
+.pb-completion-line,
+.pb-completion-listen {
+    display: grid;
+    gap: 8px;
+    align-items: center;
+    grid-template-columns: 1fr min(42%, 148px);
+    margin-top: 6px;
+}
+.pb-completion-listen {
+    grid-template-columns: auto 1fr;
+}
+.pb-completion-listen audio {
+    grid-column: 1 / -1;
+    width: 100%;
+    height: 36px;
+}
+.pb-completion-bill {
+    flex: none;
+    display: grid;
+    gap: 6px;
+    background: var(--muted);
+    padding: 12px;
+    border-radius: var(--radius-md);
+    font-variant-numeric: tabular-nums;
+}
+.pb-completion-costs {
+    display: flex;
+    gap: 8px 18px;
+    flex-wrap: wrap;
+}
+.pb-completion-costs span {
+    display: block;
+    font-weight: 600;
+}
+@media (max-width: 520px) {
+    .pb-completion-costs {
+        display: grid;
+        gap: 3px;
+    }
+    .pb-completion-costs > div {
+        display: flex;
+        justify-content: space-between;
+    }
+    .pb-completion-modes button {
+        font-size: var(--fs-label);
+        padding: 8px 3px;
+    }
+    .pb-completion-modes small {
+        font-size: var(--fs-caption);
+    }
+}
 .pb-empty p,
 .pb-quote p {
     white-space: pre-wrap;
@@ -973,6 +1085,17 @@
 .pb-line-audio .ant-select {
     flex: none;
     width: 140px;
+}
+.pb-line-start {
+    display: grid;
+    flex-basis: 100%;
+    gap: 8px;
+    min-width: 0;
+}
+.pb-line-start input {
+    flex: 1;
+    min-width: 0;
+    accent-color: var(--primary);
 }
 .pb-speech-body [aria-label="朗读方式"] [aria-pressed="true"] {
     color: var(--primary);

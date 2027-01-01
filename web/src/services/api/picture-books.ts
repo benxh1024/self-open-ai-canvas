@@ -14,15 +14,15 @@ export type BookStage = "draft" | "writing" | "drawing" | "sample" | "binding" |
 export function bookRunning(stage?: BookStage) {
     return stage === "writing" || stage === "drawing" || stage === "binding" || stage === "rewriting" || stage === "checking" || stage === "narrating";
 }
-export type BookWork = { action: "finish" | "review" | "narrateBook" | "narratePage"; done: number; total: number; remainingSeconds?: number };
+export type BookWork = { combined?: boolean; action: "finish" | "review" | "narrateBook" | "narratePage"; done: number; total: number; remainingSeconds?: number; budget?: number; remainingBudget?: number };
 type BookSummary = { publishedHold?: boolean; work?: BookWork; id: string; title: string; stage: BookStage; version: number; dirty: boolean; revision: number };
 export type BookPosition = { version: number; pageId: string; finished: boolean };
 type ReadingProgress = BookPosition & { page: number; readAt: string };
 export type BookCard = BookSummary & { cover: string; count: number; favorite: boolean; archived: boolean; family: boolean; progress?: ReadingProgress; busy: boolean; completed: number };
 export type OrganizeBook = "favorite" | "unfavorite" | "archive" | "unarchive" | "select" | "unselect";
 type ReadingPage = { lines?: DialogueLine[]; wordless?: boolean; id: string; text: string; storageKey: string };
-export type BookNarrator = { profileId?: string; id: string; name: string; model: string };
-export type BookAudio = { storageKey: string; durationMs?: number; synthesisRate?: number };
+export type BookNarrator = { managed?: boolean; previewTitle?: string; previewStorageKey?: string; profileId?: string; id: string; name: string; model: string };
+export type BookAudio = { storageKey: string; durationMs?: number; synthesisRate?: number; startMs?: number };
 export type BookNarration = { narrator: BookNarrator; clips: Record<string, BookAudio>; parts?: Record<string, BookAudio[]> };
 export type DialogueLine = { end: number; speaker: number; pauseMs?: number };
 export type BookDialogue = { voices: string[]; pages: (DialogueLine[] | null)[] };
@@ -41,6 +41,7 @@ export type DraftPage = ReadingPage & {
     notice?: string;
 };
 export type BookDraft = BookSummary & {
+    plannedNarrator?: string;
     readingStyle?: ReadingStyle;
     dialogue?: BookDialogue;
     narration?: BookNarration;
@@ -55,7 +56,10 @@ export type BookDraft = BookSummary & {
     spent: number;
 };
 export type RewriteTone = "short" | "playful" | "bedtime" | "interactive";
+export type BookProduction = { review: boolean } & ({ mode: "read" } | { mode: "single" | "cast"; narratorId: string; audition: boolean; style: ReadingStyle; dialogue?: BookDialogue });
 export type BookAction = {
+    production?: BookProduction;
+    startMs?: number;
     readingStyle?: ReadingStyle;
     line?: number;
     multi?: boolean;
@@ -64,6 +68,7 @@ export type BookAction = {
     action:
         | OrganizeBook
         | "saveReadingStyle"
+        | "setLineStart"
         | "saveDialogue"
         | "narratePage"
         | "narrateBook"
@@ -91,7 +96,7 @@ export type BookAction = {
     tone?: RewriteTone;
     pauseBeforePublish?: boolean;
 };
-export type BookQuote = { audioSegments?: number; audioPages?: number; amount: number; images: number; remaining: number; checks?: number };
+export type BookQuote = { reviewAmount?: number; audioAmount?: number; auditionPage?: number; audioSegments?: number; audioPages?: number; amount: number; images: number; remaining: number; checks?: number };
 
 export type CharacterLink = { id: string; versionId: string };
 export type RoleLinkChange = { characterLink: CharacterLink };
@@ -109,6 +114,7 @@ export type RoleProfile = {
     storageKey: string;
 };
 export type RoleCard = {
+    voiceVersionId?: string;
     characterLink: CharacterLink;
     profileId: string;
     disabled: boolean;
@@ -129,7 +135,9 @@ export function listRoles(signal: AbortSignal) {
     return http.get<RoleCard[]>(roleBase, { signal });
 }
 export function saveRole(profile: RoleProfile, role?: RoleCard, change?: RoleLinkChange) {
-    return role ? http.put<RoleCard>(roleBase + "/" + encodeURIComponent(role.id), { profile, revision: role.revision, ...change }) : http.post<RoleCard>(roleBase, { profile, ...change });
+    return role
+        ? http.put<RoleCard>(roleBase + "/" + encodeURIComponent(role.id), { profile, revision: role.revision, voiceVersionId: change?.characterLink.versionId ?? role.voiceVersionId, ...change })
+        : http.post<RoleCard>(roleBase, { profile, voiceVersionId: change?.characterLink.versionId, ...change });
 }
 export function setRoleEnabled(role: RoleCard, enabled: boolean) {
     return http.put<RoleCard>(roleBase + "/" + encodeURIComponent(role.id), { revision: role.revision, enabled });
@@ -145,8 +153,8 @@ export function generateRole(role: RoleCard, action: RoleJob, maxCost: number) {
 }
 
 const base = "/picture-books";
-export function listBookNarrators(signal: AbortSignal) {
-    return http.get<BookNarrator[]>(base + "/narrators", { signal });
+export function listBookNarrators(signal: AbortSignal, previews = false) {
+    return http.get<BookNarrator[]>(base + "/narrators", { signal, params: previews ? { previews: true } : undefined });
 }
 const path = (id: string) => base + "/" + encodeURIComponent(id);
 

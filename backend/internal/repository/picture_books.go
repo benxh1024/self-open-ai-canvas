@@ -59,6 +59,20 @@ func (r *Repository) PictureBookAssets(userID string, kinds ...string) ([]model.
 	return books, err
 }
 
+type PublishedVoiceSource struct {
+	PayloadJSON    string
+	DefinitionJSON string
+}
+
+func (r *Repository) PublishedVoiceSources(user string) ([]PublishedVoiceSource, error) {
+	var rows []PublishedVoiceSource
+	err := r.db.Table("assets a").Select("a.payload_json, v.definition_json").
+		Joins("JOIN asset_versions v ON v.id = a.primary_version_id AND v.asset_id = a.id").
+		Where("a.user_id = ? AND a.kind = ? AND v.status = ?", user, model.PictureBookKind, model.AssetVersionStatusConfirmed).
+		Order("a.updated_at DESC").Scan(&rows).Error
+	return rows, err
+}
+
 func (r *Repository) RunningPictureBooks() ([]model.Asset, error) {
 	var books []model.Asset
 	err := r.db.Where("kind IN ? AND status = ?", []string{model.PictureBookKind, model.PictureBookRoleKind}, model.AssetVersionStatusReview).Find(&books).Error

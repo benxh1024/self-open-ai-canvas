@@ -49,6 +49,20 @@ export function stretchSpeech<T extends ArrayBufferLike>(input: Float32Array<T>,
     return output;
 }
 
+// 部分合成录音在末尾静音之后夹有瞬时爆音。只处理最后 100ms 内、与正文
+// 至少间隔 160ms 静音且功率超过前文峰值 8 倍的孤立脉冲，避免影响正常尾音。
+function trailingImpulse(powers: number[], loudest: number) {
+    const start = powers.length - 10;
+    if (start <= 16 || powers.indexOf(loudest) < start) return;
+    const first = powers.findIndex((power, i) => i >= start && power >= loudest * 0.001);
+    for (let i = first - 16; i < first; i++) {
+        if (powers[i] >= loudest * 0.001) return;
+    }
+    let voice = 0;
+    for (let i = 0; i < first - 16; i++) voice = Math.max(voice, powers[i]);
+    if (voice && loudest > voice * 8) return first;
+}
+
 // 按相对能量区分安静的声音与静音。只缩短连续空白，不加速有声部分。
 export function balanceSpeech(samples: Float32Array, rate: number) {
     const frame = Math.round(rate / 100);
@@ -67,6 +81,14 @@ export function balanceSpeech(samples: Float32Array, rate: number) {
         loudest = Math.max(loudest, power);
     }
     if (!loudest) throw new Error("录音没有声音");
+    const pulse = trailingImpulse(powers, loudest);
+    if (pulse !== undefined) {
+        samples = samples.subarray(0, (pulse - 1) * frame);
+        powers.length = pulse - 1;
+        peak = loudest = 0;
+        for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
+        for (const power of powers) loudest = Math.max(loudest, power);
+    }
     let first = -1,
         last = -1,
         energy = 0,
@@ -101,8 +123,8 @@ export function balanceSpeech(samples: Float32Array, rate: number) {
     return { samples: samples.subarray(0, write), lead, tail };
 }
 
-export function styleSpeech(samples: Float32Array, rate: number, style: ReadingStyle, speaker = 0, synthesisRate = 100) {
-    const part = balanceSpeech(samples, rate);
+export function styleSpeech(samples: Float32Array, rate: number, style: ReadingStyle, speaker = 0, synthesisRate = 100, startMs = 0) {
+    const part = balanceSpeech(samples.subarray(Math.round((startMs * rate) / 1000)), rate);
     // 新录音已按合成语速生成，重用或换风格时只补足比例差。
     const speed = (speakerRate(style, speaker) * 100) / synthesisRate;
     const voice = part.samples.subarray(part.lead, part.samples.length - part.tail);

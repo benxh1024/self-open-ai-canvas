@@ -7,7 +7,9 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 	"yingce/backend/internal/platform"
 
 	"yingce/backend/internal/model"
@@ -27,6 +29,22 @@ func TestPictureBookDoubaoVoices(t *testing.T) {
 	}
 }
 
+func TestPictureBookDeleteLine(t *testing.T) {
+	d := &bookDocument{}
+	d.Pages = []bookPage{{}, {ID: "p", Text: "🐻喊：好好"}}
+	d.Dialogue = &bookDialogue{Pages: [][]bookLine{nil, {{End: 3}, {End: 4, Speaker: 1, PauseMs: 200}, {End: 5, Speaker: 2, PauseMs: 400}}}}
+	d.Narration = &bookNarration{Parts: map[string][]bookAudio{"p": {{StorageKey: "a"}, {StorageKey: "b"}, {StorageKey: "c", StartMs: 600}}}}
+	if d.retainOtherLines(1, "🐻喊：好") || d.retainOtherLines(1, "喊：好好") {
+		t.Fatal("ambiguous deletion or partial change retained audio")
+	}
+	if !d.retainOtherLines(1, "好好") || !slices.Equal(d.Dialogue.Pages[1], []bookLine{{End: 1, Speaker: 1}, {End: 2, Speaker: 2, PauseMs: 400}}) {
+		t.Fatal("leading deletion must reset initial pause", d.Dialogue.Pages[1])
+	}
+	if !slices.Equal(d.Narration.Parts["p"], []bookAudio{{StorageKey: "b"}, {StorageKey: "c", StartMs: 600}}) {
+		t.Fatal("lost recording or playback offset")
+	}
+}
+
 func TestPictureBookNarration(t *testing.T) {
 	s, db := pictureBookTestService(t)
 	const owner = "owner"
@@ -34,6 +52,8 @@ func TestPictureBookNarration(t *testing.T) {
 	if s.coordinator == nil {
 		s.coordinator = platform.NewCoordinatorWithRedis(nil, t.Name())
 	}
+	var seconds atomic.Int32
+	seconds.Store(3)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Input, Voice, Model string
@@ -45,13 +65,13 @@ func TestPictureBookNarration(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "audio/wav")
-		_, _ = w.Write(voiceTestWAV(3))
+		_, _ = w.Write(voiceTestWAV(int(seconds.Load())))
 	}))
 	defer upstream.Close()
 	if e := db.Model(&model.ModelChannel{}).Where("id=?", "agent-text-channel").Update("base_url", upstream.URL+"/v1").Error; e != nil {
 		t.Fatal(e)
 	}
-	voices, err := s.PictureBookNarrators(owner)
+	voices, err := s.PictureBookNarrators(owner, false)
 	if err != nil || len(voices) != 0 {
 		t.Fatal(voices, err)
 	}
@@ -64,7 +84,7 @@ func TestPictureBookNarration(t *testing.T) {
 	if err = db.Create(&tier).Error; err != nil {
 		t.Fatal(err)
 	}
-	voices, err = s.PictureBookNarrators(owner)
+	voices, err = s.PictureBookNarrators(owner, false)
 	if err != nil || len(voices) < 2 {
 		t.Fatal(voices, err)
 	}
@@ -145,6 +165,17 @@ func TestPictureBookNarration(t *testing.T) {
 		task, e := s.repo.TaskForUser(owner, d.Job.TaskID)
 		if e != nil {
 			t.Fatal(e)
+		}
+		order, e := s.repo.BillingOrder(task.BillingOrderID)
+		if e != nil {
+			t.Fatal(e)
+		}
+		expectedLimit := order.AmountMicrocredits
+		if order.BillingMode == "per_second" && d.Job.Action == "narrateBook" {
+			expectedLimit = *d.Job.Speech.Remaining
+		}
+		if !order.ChargeLimitSet || order.ChargeLimitMicrocredits != expectedLimit || task.AuthorizedChargeMicrocredits != expectedLimit || order.ReservedAmountMicrocredits != order.AmountMicrocredits {
+			t.Fatal("wrong speech reservation or authorization", order.AmountMicrocredits, order.ChargeLimitMicrocredits, expectedLimit)
 		}
 		text := d.Pages[d.Page].Text
 		if d.Page == 0 {
@@ -252,14 +283,14 @@ func TestPictureBookNarration(t *testing.T) {
 		t.Fatal(err)
 	}
 	reload()
-	actor := RoleProfile{Name: "小熊", Look: "棕色", Style: "clay", SpeechVoiceID: voices[1].ID, SpeechVoiceName: "假名"}
+	actor := RoleProfile{Name: "小熊", Look: "棕色", Style: "clay", VoiceID: voices[1].ProfileID, VoiceName: "假名"}
 	card, err := s.SavePictureBookRole(owner, "", RoleSave{Profile: &actor})
-	if err != nil || card.Profile.SpeechVoiceName != "Alloy" {
+	if err != nil || voices[1].ProfileID == "" || card.Profile.VoiceName != "Alloy" {
 		t.Fatal(card, err)
 	}
 	idea := PictureBookIdea{Story: "看海", Style: "clay", Count: 8, Characters: []roleSelection{card.roleSelection}}
 	next, err := s.CreatePictureBook(owner, idea)
-	if err != nil || next.Profiles[0].SpeechVoiceID != voices[1].ID {
+	if err != nil || next.Profiles[0].VoiceID != voices[1].ProfileID || next.Profiles[0].SpeechVoiceID != "" {
 		t.Fatal(next, err)
 	}
 	script := &bookDialogue{Voices: []string{voice, voices[1].ID, voices[4].ID}, Pages: make([][]bookLine, len(d.Pages))}
@@ -329,6 +360,10 @@ func TestPictureBookNarration(t *testing.T) {
 		t.Fatal("missing published dialogue", e)
 	}
 	original := read.Narration.Parts[key]
+	previews, err := s.PictureBookNarrators(owner, true)
+	if err != nil || previews[1].PreviewStorageKey != original[1].StorageKey || previews[4].PreviewStorageKey != original[2].StorageKey || previews[1].PreviewTitle != read.Title || read.Narration.Narrator.PreviewStorageKey != "" {
+		t.Fatal("incorrect published voice previews", err)
+	}
 	spent := d.Spent
 	script.Pages[1][1].PauseMs = 600
 	action(save)
@@ -373,6 +408,33 @@ func TestPictureBookNarration(t *testing.T) {
 		t.Fatal("published style and audio", e)
 	}
 	line := 1
+	trim := PictureBookAction{Action: "setLineStart", Page: 1, Line: &line, Revision: d.Revision}
+	for _, invalid := range []int64{-1, original[1].DurationMs} {
+		trim.StartMs = &invalid
+		if _, e = s.ApplyPictureBookAction(owner, b.ID, trim, false); e == nil {
+			t.Fatal("invalid audio offset accepted", invalid)
+		}
+	}
+	offset := int64(700)
+	trim.StartMs = &offset
+	if _, e = s.ApplyPictureBookAction(owner, b.ID, trim, true); e == nil {
+		t.Fatal("playback offset must not be quoted")
+	}
+	action(trim)
+	trimmed := original[1]
+	trimmed.StartMs = offset
+	if !d.Dirty || d.Spent != spent || d.Narration.Parts[key][1] != trimmed {
+		t.Fatal("offset affected original recording or billing")
+	}
+	read, e = s.ReadPictureBook(owner, b.ID, false)
+	if e != nil || read.Narration.Parts[key][1] != original[1] {
+		t.Fatal("draft offset leaked", e)
+	}
+	action(PictureBookAction{Action: "publish"})
+	read, e = s.ReadPictureBook(owner, b.ID, false)
+	if e != nil || read.Narration.Parts[key][1] != trimmed {
+		t.Fatal("published offset lost", e)
+	}
 	one := PictureBookAction{Action: "narratePage", Page: 1, Multi: true, NarratorID: voice, Revision: d.Revision, Line: &line}
 	for _, invalid := range []int{-1, 3} {
 		one.Line = &invalid
@@ -401,8 +463,8 @@ func TestPictureBookNarration(t *testing.T) {
 		if !fail && (updated[1].SynthesisRate != 145 || updated[0].SynthesisRate != 115) {
 			t.Fatal("wrong rate for mixed recordings", updated)
 		}
-		if fail && updated[1] != original[1] {
-			t.Fatal("failed redo lost original")
+		if fail && updated[1] != trimmed || !fail && updated[1].StartMs != 0 {
+			t.Fatal("playback offset must stay with the original take")
 		}
 	}
 	script.Voices[1] = voices[4].ID
@@ -432,6 +494,58 @@ func TestPictureBookNarration(t *testing.T) {
 	run(false)
 	if d.Stage != "ready" || d.Spent-before != 30 || d.Narration.Parts[key][0] != first {
 		t.Fatal("per-second settlement", d.Stage, d.Spent-before, d.Error)
+	}
+	// 同一次补齐内先节省一秒，再超出一秒，仍按总额结算。换声后再测试预留不足的中断与续作。
+	startPair := func(voiceIndex int, name string) {
+		t.Helper()
+		script.Voices[1], script.Voices[2] = voices[voiceIndex].ID, voices[voiceIndex].ID
+		dialogueVoices[1], dialogueVoices[2] = name, name
+		action(save)
+		req.Revision = d.Revision
+		q, e := s.ApplyPictureBookAction(owner, b.ID, req, true)
+		if e != nil || q.(bookQuote).Amount != 200 || q.(bookQuote).AudioSegments != 2 {
+			t.Fatal(q, e)
+		}
+		maxCost := q.(bookQuote).Amount
+		req.MaxCost = &maxCost
+		action(req)
+	}
+	startPair(1, "alloy")
+	before = d.Spent
+	seconds.Store(9)
+	run(false)
+	progress := d.productionProgress(time.Now())
+	if progress == nil || progress.Budget != 200 || *progress.RemainingBudget != 110 || d.Spent-before != 90 {
+		t.Fatal("carry forward", progress)
+	}
+	seconds.Store(11)
+	run(false)
+	if !d.narrationComplete() || d.Stage != "ready" || d.Spent-before != 200 {
+		t.Fatal("budget sharing failed", d.Stage, d.Error, d.Spent-before)
+	}
+	startPair(4, "echo")
+	before = d.Spent
+	run(false)
+	kept := d.Narration.Parts[key][1]
+	if err = s.advanceBook(*a); err != nil {
+		t.Fatal(err)
+	}
+	reload()
+	if d.Stage != "failed" || !strings.Contains(d.Error, "剩余额度不足") || d.Spent-before != 110 || d.Job != nil || kept.StorageKey == "" {
+		t.Fatal("no stop at budget", d.Stage, d.Error)
+	}
+	req.Revision = d.Revision
+	out, e = s.ApplyPictureBookAction(owner, b.ID, req, true)
+	if e != nil || out.(bookQuote).AudioSegments != 1 || out.(bookQuote).Amount != 100 {
+		t.Fatal("retry quote", out, e)
+	}
+	limit = 100
+	req.MaxCost = &limit
+	action(req)
+	seconds.Store(3)
+	run(false)
+	if !d.narrationComplete() || d.Narration.Parts[key][1] != kept || d.Spent-before != 140 {
+		t.Fatal("retry charged twice")
 	}
 	dialogue := slices.Clone(d.Narration.Parts[key][1:])
 	script.Voices[0] = voices[1].ID

@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"gorm.io/gorm"
+	"yingce/backend/internal/assets"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -30,8 +31,10 @@ type PictureBookIdea struct {
 }
 
 type PictureBookAction struct {
+	Production         *bookProduction   `json:"production,omitempty"`
 	ReadingStyle       *bookReadingStyle `json:"readingStyle,omitempty"`
 	Line               *int              `json:"line,omitempty"`
+	StartMs            *int64            `json:"startMs,omitempty"`
 	Dialogue           *bookDialogue     `json:"dialogue,omitempty"`
 	Multi              bool              `json:"multi,omitempty"`
 	NarratorID         string            `json:"narratorId,omitempty"`
@@ -82,6 +85,9 @@ type bookPage struct {
 }
 
 type bookWork struct {
+	Combined         bool   `json:"combined,omitempty"`
+	Budget           int64  `json:"budget,omitempty"`
+	RemainingBudget  *int64 `json:"remainingBudget,omitempty"`
 	Action           string `json:"action"`
 	Done             int    `json:"done"`
 	Total            int    `json:"total"`
@@ -89,31 +95,33 @@ type bookWork struct {
 }
 
 type PictureBook struct {
-	ReadingStyle  *bookReadingStyle `json:"readingStyle,omitempty"`
-	Dialogue      *bookDialogue     `json:"dialogue,omitempty"`
-	Narration     *bookNarration    `json:"narration,omitempty"`
-	Family        bool              `json:"family,omitempty"`
-	Archived      bool              `json:"archived,omitempty"`
-	PublishedHold bool              `json:"publishedHold,omitempty"`
-	Work          *bookWork         `json:"work,omitempty"`
-	ID            string            `json:"id"`
-	Revision      int               `json:"revision"`
-	Version       int               `json:"version"`
-	Idea          PictureBookIdea   `json:"idea"`
-	Title         string            `json:"title"`
-	Character     string            `json:"character"`
-	Profiles      []RoleProfile     `json:"profiles,omitempty"`
-	Roles         []bookRole        `json:"roles,omitempty"`
-	Pages         []bookPage        `json:"pages"` // 封面下标为 0，内页下标与阅读页码相同。
-	Stage         string            `json:"stage"`
-	Page          int               `json:"page"`
-	Error         string            `json:"error,omitempty"`
-	Dirty         bool              `json:"dirty"`
-	Spent         int64             `json:"spent"`
+	PlannedNarrator string            `json:"plannedNarrator,omitempty"`
+	ReadingStyle    *bookReadingStyle `json:"readingStyle,omitempty"`
+	Dialogue        *bookDialogue     `json:"dialogue,omitempty"`
+	Narration       *bookNarration    `json:"narration,omitempty"`
+	Family          bool              `json:"family,omitempty"`
+	Archived        bool              `json:"archived,omitempty"`
+	PublishedHold   bool              `json:"publishedHold,omitempty"`
+	Work            *bookWork         `json:"work,omitempty"`
+	ID              string            `json:"id"`
+	Revision        int               `json:"revision"`
+	Version         int               `json:"version"`
+	Idea            PictureBookIdea   `json:"idea"`
+	Title           string            `json:"title"`
+	Character       string            `json:"character"`
+	Profiles        []RoleProfile     `json:"profiles,omitempty"`
+	Roles           []bookRole        `json:"roles,omitempty"`
+	Pages           []bookPage        `json:"pages"` // 封面下标为 0，内页下标与阅读页码相同。
+	Stage           string            `json:"stage"`
+	Page            int               `json:"page"`
+	Error           string            `json:"error,omitempty"`
+	Dirty           bool              `json:"dirty"`
+	Spent           int64             `json:"spent"`
 }
 
 type bookDocument struct {
 	PictureBook
+	voiceVersionID string
 	Link           *characterLink `json:"characterLink,omitempty"`
 	Profile        *RoleProfile   `json:"profile,omitempty"`
 	Suggestion     *RoleProfile   `json:"suggestion,omitempty"`
@@ -223,6 +231,14 @@ func (d *bookDocument) productionProgress(now time.Time) *bookWork {
 	batch := d.Job.Batch
 	total := d.Job.Quote.Images + d.Job.Quote.Checks + max(d.Job.Quote.AudioPages, d.Job.Quote.AudioSegments)
 	progress := &bookWork{Action: d.Job.Action, Done: batch.Done, Total: total}
+	if batch.Total > 0 {
+		progress.Total, progress.Combined = batch.Total, true
+		total = batch.Total
+	}
+	if d.Job.Speech != nil && d.Job.Speech.Remaining != nil {
+		progress.Budget = d.Job.Quote.Amount
+		progress.RemainingBudget = d.Job.Speech.Remaining
+	}
 	if batch.Done > 0 && batch.LastDone.After(batch.Started) {
 		average := batch.LastDone.Sub(batch.Started) / time.Duration(batch.Done)
 		remaining := batch.LastDone.Add(average * time.Duration(total-batch.Done)).Sub(now)
@@ -330,11 +346,17 @@ func (s *Service) ApplyPictureBookAction(user, id string, req PictureBookAction,
 	if d.Job != nil || d.Revision != req.Revision {
 		return nil, NewAppError(409, "绘本进度已变化，请重新打开")
 	}
+	if req.Production != nil && req.Action != "finish" {
+		return nil, BadAuthRequest("整本制作选项只用于完成插画")
+	}
 	speech := req.Action == "narratePage" || req.Action == "narrateBook"
 	if (req.Action == "saveReadingStyle") != (req.ReadingStyle != nil) {
 		return nil, BadAuthRequest("请单独保存朗读风格")
 	}
-	if req.Line != nil && (req.Action != "narratePage" || !req.Multi || req.Page == 0) {
+	if (req.Action == "setLineStart") != (req.StartMs != nil) {
+		return nil, BadAuthRequest("请单独保存播放起点")
+	}
+	if req.Line != nil && (req.Page == 0 || req.Action != "setLineStart" && (req.Action != "narratePage" || !req.Multi)) {
 		return nil, BadAuthRequest("只有分角色配音的正文页可以指定单段")
 	}
 	if (req.Action == "saveDialogue") != (req.Dialogue != nil) || req.Multi && !speech {
@@ -361,6 +383,13 @@ func (s *Service) ApplyPictureBookAction(user, id string, req PictureBookAction,
 	}
 	publish := false
 	switch req.Action {
+	case "setLineStart":
+		if quote || req.MaxCost != nil || req.Line == nil {
+			return nil, BadAuthRequest("请指定台词段，免费保存播放起点")
+		}
+		if err = d.setLineStart(req.Page, *req.Line, *req.StartMs); err != nil {
+			return nil, err
+		}
 	case "saveReadingStyle":
 		if quote || req.MaxCost != nil || req.Page != 0 || len(d.Pages) != d.Idea.Count+1 {
 			return nil, BadAuthRequest("请在完整书稿中免费保存朗读风格")
@@ -461,7 +490,7 @@ func (s *Service) ApplyPictureBookAction(user, id string, req PictureBookAction,
 			if req.Text == "" {
 				return nil, BadAuthRequest("请输入文字")
 			}
-			if req.Page == 0 && d.Title != req.Text || req.Page != 0 && p.Text != req.Text {
+			if d.speechText(req.Page) != req.Text && !d.retainOtherLines(req.Page, req.Text) {
 				d.removeSpeech(req.Page)
 			}
 			if req.Page == 0 {
@@ -503,6 +532,9 @@ func (s *Service) ApplyPictureBookAction(user, id string, req PictureBookAction,
 		}
 		if req.Action == "finish" || req.Action == "review" || plan.Speech != nil {
 			plan.Batch = &bookBatch{Started: time.Now().UTC()}
+		}
+		if plan.Next != nil {
+			plan.Batch.Total = plan.Quote.Images + plan.Quote.Checks + max(plan.Quote.AudioPages, plan.Quote.AudioSegments)
 		}
 		d.Job = plan
 		d.Error = ""
@@ -556,6 +588,7 @@ func (d *bookDocument) snapshot() (*model.AssetVersion, error) {
 }
 
 type bookWrite struct {
+	character       *assets.CharacterSeed
 	task            *model.Task
 	order           *model.BillingOrder
 	publish         bool
@@ -647,6 +680,11 @@ func (s *Service) commitBook(asset *model.Asset, d *bookDocument, write bookWrit
 			}
 		}
 		if version != nil && d.Profile != nil {
+			if c := write.character; c != nil {
+				if err := repo.SaveCharacterVersion("", &c.Asset, &c.Version, c.Images, c.Voice); err != nil {
+					return err
+				}
+			}
 			if write.createCharacter {
 				if err := d.createSharedCharacter(repo, asset.UserID, policy.Resource); err != nil {
 					return err

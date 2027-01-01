@@ -35,6 +35,7 @@ function bookStatus(book: BookCard) {
     if (book.publishedHold && !book.busy) return "成书有适龄提示";
     if (book.stage === "ready" && book.dirty) return "修改待入库";
     if (book.stage === "ready") return "第 " + book.version + " 版";
+    if (book.work?.combined) return stageNames[book.stage] + " · " + book.work.done + " / " + book.work.total + " 项";
     if (book.stage === "drawing" && book.completed === book.count + 1) return "正在重画";
     if (book.stage === "drawing" || book.stage === "checking") return [(book.stage === "drawing" ? "插画 " : "检查 ") + book.completed + " / " + (book.count + 1), remainingTime(book.work)].filter(Boolean).join(" · ");
     if (book.stage === "narrating" && book.work) return "配音 " + book.work.done + " / " + book.work.total + " 段";

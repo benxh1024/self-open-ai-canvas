@@ -316,6 +316,7 @@ export function ReadingView({
                                     voiceName={narrated ? track.narrator.name : undefined}
                                     multi={!!track?.parts && !!narrated}
                                     clips={narrated ? audioForPage(track, current.id) : undefined}
+                                    nextClips={narrated && book.pages[index + 1] ? audioForPage(track, book.pages[index + 1].id) : undefined}
                                     lines={current.lines ?? book.dialogue?.pages[index] ?? undefined}
                                     wordless={current.wordless}
                                     next={() => turn(1)}

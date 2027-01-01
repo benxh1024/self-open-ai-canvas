@@ -49,7 +49,7 @@ func registerPictureBookRoutes(r *gin.RouterGroup, svc *service.Service) {
 	}
 	books := r.Group("/picture-books")
 	books.GET("/narrators", withUser(svc, func(c *gin.Context, user *model.User) {
-		voices, err := svc.PictureBookNarrators(user.ID)
+		voices, err := svc.PictureBookNarrators(user.ID, c.Query("previews") == "true")
 		if err != nil {
 			failService(c, err)
 			return

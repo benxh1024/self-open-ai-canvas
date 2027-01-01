@@ -31,11 +31,12 @@ type characterLink struct {
 }
 
 type RoleSave struct {
-	Link     *characterLink `json:"characterLink"`
-	Enabled  *bool          `json:"enabled"`
-	Revision int            `json:"revision"`
-	Profile  *RoleProfile   `json:"profile"`
-	Source   *bookSeries    `json:"source"`
+	VoiceVersionID string         `json:"voiceVersionId"`
+	Link           *characterLink `json:"characterLink"`
+	Enabled        *bool          `json:"enabled"`
+	Revision       int            `json:"revision"`
+	Profile        *RoleProfile   `json:"profile"`
+	Source         *bookSeries    `json:"source"`
 }
 
 type RoleAction struct {
@@ -45,9 +46,10 @@ type RoleAction struct {
 }
 
 type roleCard struct {
-	ProfileID string         `json:"profileId"`
-	Disabled  bool           `json:"disabled"`
-	Link      *characterLink `json:"characterLink"`
+	VoiceVersionID string         `json:"voiceVersionId"`
+	ProfileID      string         `json:"profileId"`
+	Disabled       bool           `json:"disabled"`
+	Link           *characterLink `json:"characterLink"`
 	roleSelection
 	Revision   int          `json:"revision"`
 	Profile    RoleProfile  `json:"profile"`
@@ -64,7 +66,7 @@ type roleBook struct {
 }
 
 func (d *bookDocument) roleCard() roleCard {
-	return roleCard{ProfileID: d.ID, Disabled: d.Archived, Link: d.Link, roleSelection: roleSelection{d.Link.ID, d.Version}, Revision: d.Revision, Profile: *d.Profile, Suggestion: d.Suggestion, Source: d.Source, Stage: d.Stage, Error: d.Error, Spent: d.Spent}
+	return roleCard{VoiceVersionID: firstNonEmpty(d.voiceVersionID, d.Link.VersionID), ProfileID: d.ID, Disabled: d.Archived, Link: d.Link, roleSelection: roleSelection{d.Link.ID, d.Version}, Revision: d.Revision, Profile: *d.Profile, Suggestion: d.Suggestion, Source: d.Source, Stage: d.Stage, Error: d.Error, Spent: d.Spent}
 }
 
 func (s *Service) PictureBookRoles(user string) ([]roleCard, error) {
@@ -72,7 +74,7 @@ func (s *Service) PictureBookRoles(user string) ([]roleCard, error) {
 	if err != nil {
 		return nil, err
 	}
-	cards := make([]roleCard, 0)
+	var docs []*bookDocument
 	appearances := map[string][]roleBook{}
 	titles := map[string]string{}
 	for _, asset := range assets {
@@ -94,9 +96,15 @@ func (s *Service) PictureBookRoles(user string) ([]roleCard, error) {
 		if err != nil {
 			return nil, err
 		}
-		cards = append(cards, d.roleCard())
+		docs = append(docs, d)
 	}
-	for i, c := range cards {
+	if err := s.loadRoleVoices(user, docs); err != nil {
+		return nil, err
+	}
+	cards := make([]roleCard, len(docs))
+	for i, d := range docs {
+		c := d.roleCard()
+		cards[i] = c
 		cards[i].Books = appearances[c.ID]
 		if c.Source != nil && titles[c.Source.BookID] != "" {
 			cards[i].Books = append(cards[i].Books, roleBook{c.Source.BookID, titles[c.Source.BookID]})
@@ -195,7 +203,7 @@ func (s *Service) SavePictureBookRole(user, id string, req RoleSave) (roleCard, 
 	var a *model.Asset
 	var d *bookDocument
 	if id == "" {
-		if req.Revision != 0 || req.Enabled != nil {
+		if req.Revision != 0 || req.Enabled != nil || req.VoiceVersionID != "" && req.Link == nil {
 			return zero, BadAuthRequest("新角色不能指定修订号或启用状态")
 		}
 		a = &model.Asset{ID: newID(), UserID: user, CreatedBy: user, Category: model.AssetCategoryCharacter, Kind: model.PictureBookRoleKind, CreatedAt: time.Now().UTC()}
@@ -229,7 +237,7 @@ func (s *Service) SavePictureBookRole(user, id string, req RoleSave) (roleCard, 
 		}
 	}
 	if req.Enabled != nil {
-		if req.Profile != nil || req.Link != nil || d.Suggestion != nil {
+		if req.Profile != nil || req.Link != nil || req.VoiceVersionID != "" || d.Suggestion != nil {
 			return zero, BadAuthRequest("请先保存角色设定或处理生成结果")
 		}
 		if d.Archived == *req.Enabled {
@@ -237,6 +245,9 @@ func (s *Service) SavePictureBookRole(user, id string, req RoleSave) (roleCard, 
 			if err := s.commitBook(a, d, bookWrite{}); err != nil {
 				return zero, err
 			}
+		}
+		if err := s.loadRoleVoices(user, []*bookDocument{d}); err != nil {
+			return zero, err
 		}
 		return d.roleCard(), nil
 	}
@@ -250,18 +261,10 @@ func (s *Service) SavePictureBookRole(user, id string, req RoleSave) (roleCard, 
 		return zero, err
 	}
 	p := req.Profile
-	p.SpeechVoiceName = ""
-	if p.SpeechVoiceID != "" {
-		voices, err := s.bookVoiceMap(user)
-		if err != nil {
-			return zero, err
-		}
-		v, ok := voices[p.SpeechVoiceID]
-		if !ok {
-			return zero, BadAuthRequest("绘本配音音色不可用，请重新选择或移除")
-		}
-		p.SpeechVoiceName = v.Name
+	if p.SpeechVoiceID != "" || p.SpeechVoiceName != "" {
+		return zero, BadAuthRequest("请使用声音库中的角色声音")
 	}
+	p.VoiceID = strings.TrimSpace(p.VoiceID)
 	p.VoiceName = ""
 	if p.VoiceID != "" {
 		voice, err := s.resolveVoiceProfile(user, p.VoiceID, "", "")
@@ -281,11 +284,19 @@ func (s *Service) SavePictureBookRole(user, id string, req RoleSave) (roleCard, 
 		d.Link = req.Link
 	}
 	a.CharacterAssetID = d.Link.ID
-	if !changed && req.Link == nil && d.Suggestion == nil && d.Error == "" {
+	write := bookWrite{link: req.Link, createCharacter: create}
+	d.Profile = p
+	if !create {
+		if err := s.prepareRoleVoice(user, d, req.VoiceVersionID, &write); err != nil {
+			return zero, err
+		}
+	}
+	write.publish = changed || write.character != nil
+	if !write.publish && req.Link == nil && d.Suggestion == nil && d.Error == "" {
 		return d.roleCard(), nil
 	}
-	d.Profile, d.Title, d.Suggestion, d.Error, d.Stage = req.Profile, req.Profile.Name, nil, "", "ready"
-	if err := s.commitBook(a, d, bookWrite{publish: changed, link: req.Link, createCharacter: create}); err != nil {
+	d.Title, d.Suggestion, d.Error, d.Stage = p.Name, nil, "", "ready"
+	if err := s.commitBook(a, d, write); err != nil {
 		return zero, err
 	}
 	return d.roleCard(), nil
@@ -343,7 +354,7 @@ func (s *Service) selectedProfiles(user string, idea PictureBookIdea) ([]RolePro
 		return nil, BadAuthRequest("请选择 1–12 个角色，不可同时使用系列入口")
 	}
 	names := map[string]bool{}
-	profiles := make([]RoleProfile, 0, len(idea.Characters))
+	docs := make([]*bookDocument, 0, len(idea.Characters))
 	for _, sel := range idea.Characters {
 		_, r, err := s.roleForUser(user, sel.ID)
 		if err != nil {
@@ -356,9 +367,16 @@ func (s *Service) selectedProfiles(user string, idea PictureBookIdea) ([]RolePro
 			return nil, BadAuthRequest("同一本书里的角色不能同名")
 		}
 		names[r.Profile.Name] = true
+		docs = append(docs, r)
+	}
+	if err := s.loadRoleVoices(user, docs); err != nil {
+		return nil, err
+	}
+	profiles := make([]RoleProfile, 0, len(docs))
+	for _, r := range docs {
 		p := r.Profile.forBook(idea.Style)
 		if p.VoiceID != "" {
-			if _, err = s.resolveVoiceProfile(user, p.VoiceID, "", ""); err != nil {
+			if _, err := s.resolveVoiceProfile(user, p.VoiceID, "", ""); err != nil {
 				return nil, err
 			}
 		}

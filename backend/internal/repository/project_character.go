@@ -116,6 +116,31 @@ func (r *Repository) UnboundCharacterTurnaroundTasks(userID string, projectID st
 	return tasks, err
 }
 
+type CharacterVoiceDefault struct {
+	CharacterID, VersionID, ProfileID, Name string
+}
+
+func (r *Repository) CharacterVoiceDefaults(user string, ids []string) (map[string]CharacterVoiceDefault, error) {
+	result := make(map[string]CharacterVoiceDefault, len(ids))
+	if len(ids) == 0 {
+		return result, nil
+	}
+	var rows []CharacterVoiceDefault
+	err := r.db.Table("assets AS a").
+		Select("a.id AS character_id, a.primary_version_id AS version_id, b.voice_profile_id AS profile_id, p.name").
+		Joins("LEFT JOIN character_voice_bindings b ON b.asset_version_id = a.primary_version_id").
+		Joins("LEFT JOIN voice_profiles p ON p.id = b.voice_profile_id AND p.user_id = a.user_id AND p.status = ?", "active").
+		Where("a.user_id = ? AND a.kind = ? AND a.category = ? AND a.id IN ?", user, "entity", model.AssetCategoryCharacter, ids).
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		result[row.CharacterID] = row
+	}
+	return result, nil
+}
+
 func (r *Repository) CharacterVoiceBinding(assetVersionID string) (*model.CharacterVoiceBinding, error) {
 	var binding model.CharacterVoiceBinding
 	if err := r.db.First(&binding, "asset_version_id = ?", assetVersionID).Error; err != nil {

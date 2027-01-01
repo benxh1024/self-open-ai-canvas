@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Button, Input, Select } from "antd";
+import { Button, Input } from "antd";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { CachedResourceImage } from "@/components/cached-resource-image";
-import { getCharacter, listCharacters, listVoiceProfiles, type ProjectCharacterDetail } from "@/services/api/projects";
-import { listBookNarrators, type RoleProfile, type RoleCard } from "@/services/api/picture-books";
-import { getResourceAccess, resolveResourceAccessURL } from "@/services/api/resources";
+import { getCharacter, listCharacters, type ProjectCharacterDetail } from "@/services/api/projects";
+import { type RoleProfile, type RoleCard } from "@/services/api/picture-books";
+import { CharacterVoicePicker } from "@/components/character-voice-picker";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { styles } from "./presentation";
 
@@ -48,10 +48,8 @@ export function bookProfile(asset: ProjectCharacterDetail, previous?: RoleProfil
         style,
         variants,
         storageKey: previous?.storageKey || (images[0] ? "resource:" + images[0].resourceId : ""),
-        speechVoiceId: previous?.speechVoiceId,
-        speechVoiceName: previous?.speechVoiceName,
-        voiceProfileId: voice?.profile.id ?? previous?.voiceProfileId,
-        voiceName: voice?.profile.name ?? previous?.voiceName,
+        voiceProfileId: voice?.profile.id,
+        voiceName: voice?.profile.name,
     };
 }
 
@@ -171,76 +169,32 @@ export function CharacterPicker({
 }
 
 export function RoleVoice({ user, profile, change, disabled }: { user: string; profile: RoleProfile; change: (value: RoleProfile) => void; disabled: boolean }) {
-    const speech = useQuery({ queryKey: ["picture-books", user, "narrators"], queryFn: ({ signal }) => listBookNarrators(signal), retry: false });
-    const preset = speech.data?.find((v) => v.id === profile.speechVoiceId);
     const [selecting, setSelecting] = useState(false);
-    const voices = useQuery({ queryKey: ["picture-books", user, "voices"], queryFn: listVoiceProfiles, enabled: selecting, retry: false });
-    const selected = voices.data?.profiles.find((v) => v.id === profile.voiceProfileId);
-    const sample = selected?.sampleResourceId;
-    const preview = useQuery({
-        queryKey: ["picture-books", user, "voice-sample", sample],
-        queryFn: async () => resolveResourceAccessURL((await getResourceAccess("resource:" + sample, "display", "original")).url),
-        enabled: !!sample,
-        retry: false,
-        gcTime: 0,
-    });
+    const hasVoice = !!(profile.voiceProfileId || profile.speechVoiceId);
+    function setVoice(voiceProfileId?: string, voiceName?: string) {
+        const { speechVoiceId, speechVoiceName, ...rest } = profile;
+        change({ ...rest, voiceProfileId, voiceName });
+    }
     return (
         <div className="pb-role-voice">
             <div className="pb-row">
-                <strong>角色声音 · {profile.voiceName || "未选择"}</strong>
+                <strong>角色声音 · {profile.voiceName || profile.speechVoiceName || (hasVoice ? "已不可用" : "未选择")}</strong>
                 <div className="pb-options">
                     {!selecting && (
                         <Button size="small" disabled={disabled} onClick={() => setSelecting(true)}>
-                            从声音库选择
+                            {hasVoice ? "更换声音 / 试听" : "从声音库选择"}
                         </Button>
                     )}
-                    {profile.voiceProfileId && (
-                        <Button size="small" disabled={disabled} onClick={() => change({ ...profile, voiceProfileId: undefined, voiceName: undefined })}>
+                    {hasVoice && (
+                        <Button size="small" disabled={disabled} onClick={() => setVoice()}>
                             移除声音
                         </Button>
                     )}
                 </div>
             </div>
-            {selecting && (
-                <Select
-                    aria-label="选择角色声音"
-                    showSearch={{ optionFilterProp: "label" }}
-                    disabled={disabled}
-                    placeholder="选择声音"
-                    value={selected?.id}
-                    loading={voices.isFetching}
-                    options={voices.data?.profiles.map((v) => ({ value: v.id, label: v.name + " · " + v.language }))}
-                    onChange={(id) => {
-                        const voice = voices.data?.profiles.find((v) => v.id === id);
-                        if (voice) change({ ...profile, voiceProfileId: id, voiceName: voice.name });
-                    }}
-                />
-            )}
-            {voices.error && (
-                <p role="alert">
-                    {voices.error.message} <Button onClick={() => void voices.refetch()}>重试</Button>
-                </p>
-            )}
-            {sample && preview.data && <audio controls preload="none" src={preview.data} aria-label="试听声音样本" />}
-            {preview.error && <p role="alert">声音样本无法加载</p>}
-            <label>
-                绘本配音 · 默认音色
-                <Select
-                    aria-label="绘本配音默认音色"
-                    allowClear
-                    loading={speech.isFetching}
-                    disabled={disabled}
-                    placeholder="在每本书中选择"
-                    value={profile.speechVoiceId}
-                    options={[
-                        ...(profile.speechVoiceId && !preset ? [{ value: profile.speechVoiceId, label: (profile.speechVoiceName || "已选声音") + (speech.isSuccess ? " · 已不可用" : ""), disabled: true }] : []),
-                        ...(speech.data ?? []).map((v) => ({ value: v.id, label: v.name + " · " + v.model })),
-                    ]}
-                    onChange={(id) => change({ ...profile, speechVoiceId: id, speechVoiceName: speech.data?.find((v) => v.id === id)?.name })}
-                />
-            </label>
-            {speech.error && <p role="alert">{speech.error.message}</p>}
-            <small>制作新书时优先沿用绘本音色，也可为这本书单独换声。声音库中只有匹配的系统音色能直接使用，不会上传声音样本。</small>
+            {selecting && <CharacterVoicePicker user={user} value={profile.voiceProfileId} name={profile.voiceName} disabled={disabled} onSelect={setVoice} />}
+            {profile.speechVoiceId && <small role="alert">之前的绘本音色已不可用，请重新选择或移除。</small>}
+            <small>绘本和素材库共用这个声音。新书会优先使用它，在书中换声只影响该书。</small>
         </div>
     );
 }

@@ -13,11 +13,18 @@ function localVoice() {
     return voices.find((v) => /^zh[-_](CN|Hans)/i.test(v.lang)) ?? voices[0];
 }
 
+async function decodeRecording(ctx: AudioContext, clip: BookAudio) {
+    const blob = await getResourceBlob(clip.storageKey);
+    if (!blob) throw new Error("找不到音频");
+    return ctx.decodeAudioData(await blob.arrayBuffer());
+}
+
 export function Narration({
     page,
     text,
     next,
     clips,
+    nextClips,
     lines,
     readingStyle = naturalStyle,
     speed = 1,
@@ -35,6 +42,7 @@ export function Narration({
     text: string;
     next: () => void;
     clips?: BookAudio[];
+    nextClips?: BookAudio[];
     multi?: boolean;
     preview?: boolean;
     voiceName?: string;
@@ -53,6 +61,7 @@ export function Narration({
     const spokenOffset = useRef(0);
     const deviceSpeed = useRef(speed);
     const last = useRef<BookAudio[]>(undefined);
+    const queued = useRef<{ keys: string; result: Promise<{ audio: AudioBuffer[] } | { error: unknown }> } | null>(null);
     const [line, setLine] = useState<number>();
     const [duration, setDuration] = useState<number>();
     useImperativeHandle(ref, () => ({ playLine: (clip, index) => start([clip], index) }));
@@ -138,13 +147,15 @@ export function Narration({
             player = ctx.createBufferSource();
             audio.current = player;
             await ctx.resume();
+            if (player !== audio.current) return;
+            const pending = queued.current;
+            queued.current = null;
+            const ready = pending && pending.keys === recordings.map((c) => c.storageKey).join(",") ? await pending.result : null;
+            if (ready && "error" in ready) throw ready.error;
             const parts = [];
             for (const [index, clip] of recordings.entries()) {
                 if (player !== audio.current) return;
-                const blob = await getResourceBlob(clip.storageKey);
-                if (!blob) throw new Error("找不到音频");
-                if (player !== audio.current) return;
-                const decoded = await ctx.decodeAudioData(await blob.arrayBuffer());
+                const decoded = ready ? ready.audio[index] : await decodeRecording(ctx, clip);
                 if (player !== audio.current) return;
                 const mono = decoded.getChannelData(0);
                 if (decoded.numberOfChannels > 1) {
@@ -152,7 +163,7 @@ export function Narration({
                     for (let i = 0; i < mono.length; i++) mono[i] = (mono[i] + right[i]) / 2;
                 }
                 const speaker = multi ? lines?.[singleLine ?? index]?.speaker : 0;
-                parts.push(styleSpeech(mono, ctx.sampleRate, readingStyle, speaker, clip.synthesisRate));
+                parts.push(styleSpeech(mono, ctx.sampleRate, readingStyle, speaker, clip.synthesisRate, clip.startMs));
             }
             const pageAudio = joinSpeech(parts, ctx.sampleRate, lines, text, readingStyle);
             schedule(ctx, player, pageAudio);
@@ -225,7 +236,28 @@ export function Narration({
             speak(spokenOffset.current);
         }
     }, [speed]);
-    const clipKeys = clips?.map((c, i) => [c.storageKey, c.synthesisRate, lines?.[i]?.speaker, lines?.[i]?.pauseMs].join("/")).join(",");
+    // 仅在连续朗读时预取下一页。切到目标页后消费一次，避免复用已调速或已剪辑的采样。
+    const nextKeys = nextClips?.map((c) => c.storageKey).join(",");
+    useEffect(() => {
+        if (!auto) {
+            queued.current = null;
+            return;
+        }
+        if (mode !== "playing" || !nextKeys || !nextClips || queued.current?.keys === nextKeys) return;
+        const ctx = context.current;
+        if (!ctx) return;
+        const timer = window.setTimeout(() => {
+            queued.current = {
+                keys: nextKeys,
+                result: Promise.all(nextClips.map((clip) => decodeRecording(ctx, clip))).then(
+                    (audio) => ({ audio }),
+                    (error) => ({ error }),
+                ),
+            };
+        }, 350);
+        return () => window.clearTimeout(timer);
+    }, [mode, auto, nextKeys]);
+    const clipKeys = clips?.map((c, i) => [c.storageKey, c.startMs, c.synthesisRate, lines?.[i]?.speaker, lines?.[i]?.pauseMs].join("/")).join(",");
     const roleRates = readingStyle.roleRates?.join(",");
     useEffect(() => {
         setMode("off");

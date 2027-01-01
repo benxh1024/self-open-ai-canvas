@@ -15,17 +15,19 @@ description: 信封、错误码与 OpenAPI
 
 ### 分角色配音
 
-- 角色设定可提交 `speechVoiceId`，服务端从当前可用的 `GET /api/picture-books/narrators` 音色中核对并填写 `speechVoiceName`。音色列表中的可选 `profileId` 表示对应的本人系统声音档案。
-- 向 `POST /api/picture-books/:id/actions` 提交 `action=saveDialogue`、`revision`、`dialogue`，不传费用。分工的 `voices` 按旁白、书稿 roles 原顺序排列。每一页的 `pages[i]` 包含有序的 `{ end, speaker }`，speaker 是声音数组下标。end 是原文 Unicode 码点的结束偏移，不含该位置。封面以书名为原文，固定一段旁白。无字页空数组。正文每页 1–24 段，完整覆盖且不可另传文字。改字后该页分工清空。
+- 角色只保存 `profile.voiceProfileId`。修改或移除声音时请回传角色列表的 `voiceVersionId`，首次从已有角色导入时使用其当前版本 ID。服务端在同一事务更新角色声音和绘本设定，基础版本冲突返回 409。旧角色的绘本音色匹配成功后，首次保存时转入统一声音档案。
+- 向 `POST /api/picture-books/:id/actions` 提交 `action=saveDialogue`、`revision`、`dialogue`，不传费用。分工的 `voices` 按旁白、书稿 roles 原顺序排列。每一页的 `pages[i]` 包含有序的 `{ end, speaker }`，speaker 是声音数组下标。end 是原文 Unicode 码点的结束偏移，不含该位置。封面以书名为原文，固定一段旁白。无字页空数组。正文每页 1–24 段，完整覆盖且不可另传文字。修改正文时，若本页分角色录音已配齐且能唯一确定只删去了一整段，保留其他段的分工、录音与播放起点，重新计算码点偏移，首段不保留段前停顿。其他文字变更清空该页分工和配音。
 - 单页及全书沿用下方报价和确认接口，另传 `multi=true`，`narratorId` 必须与已保存的旁白一致。报价中 `audioPages` 计页，`audioSegments` 和任务进度计段。重做完整页会重新合成该页，补齐时只对缺失片段报价。阅读清单用 `narration.parts[page.id]` 返回按顺序播放的片段数组。
 
 - 分角色正文页的 `narratePage` 可在报价和确认时同时传 `line`，从 0 起指定已保存的台词段。只发送、计费和替换该段，失败保留旧录音。省略时沿用整页操作。指定单段不能切换整套配音模式或旁白。
+- `setLineStart` 通过 `revision`、`page`、`line` 和 `startMs` 免费设置分角色正文中已录片段的播放起点。段序从 0 开始，毫秒数须非负且小于原录音时长，传 0 恢复从头播放。只改变书稿，重新发布后生效。此操作不传 `multi`、`maxCost` 或 `narratorId`。
 - 从第 2 段开始可在 `dialogue.pages[i][j]` 设置 `pauseMs`（100–2000 毫秒）。省略时按说话人和标点自动安排。只改停顿不清除配音。完整分角色配音随书稿发布时，阅读清单的 `pages[i].lines` 保存该版的分段、说话人编号和停顿。
-- 配音报价是授权上限。按秒计费时，每段按原文码点数除以 2 向上取整，再加 2 秒，至少预留 10 秒。单旁白每页算一段。按实测原音频时长逐段向上取整到秒结算，超出单段上限暂停核对。按次计费仍按实际请求数报价。播放时调整响度和停顿不改变原音频与账单。
+- 配音报价是授权上限。按秒计费时，每段按原文码点数除以 2 向上取整，再加 2 秒，至少预留 10 秒。单旁白每页算一段。按实测原音频时长逐段向上取整到秒结算。按次计费仍按实际请求数报价。播放时调整响度和停顿不改变原音频与账单。
+- `narratePage` 保留单段上限。新确认的 `narrateBook` 在本轮 `maxCost` 内按段串行预留与结算。按秒订单可用本轮尚未结算的额度。书稿的 `work.budget` 表示本轮上限，`work.remainingBudget` 为上限减已结算费用，含当前段预留。下段预留超出剩余额度时不创建新任务，保留完成部分，重新报价只包含缺段。若已生成录音的实际费用超限则暂停核对，不重复提交。
 
 ### 单旁白
 
-- `GET /api/picture-books/narrators` 返回当前用户可用的系统音色列表。每项有 `id`、`name`、`model`。未启用支持的已定价音频模型时为空。角色声音偏好不自动作为旁白。
+- `GET /api/picture-books/narrators` 返回可用模型的 `id`（本书合成时使用）、`profileId`（角色绑定时使用）、`name` 和 `model`。同一档案可对应多个模型。只列出与当前用户及渠道连接匹配的有效托管音色，标记 `managed=true`。未启用支持的已定价模型时为空。传 `previews=true` 时，可额外返回本人已入库绘本的 `previewStorageKey` 和 `previewTitle`，不触发合成。
 - 插画齐全并通过适龄限制后，向 `POST /api/picture-books/:id/quote` 提交 `revision`、`narratorId` 和 `action`。用 `narratePage` 加 `page` 制作或重做一页，封面为 0，读书名。用 `narrateBook` 补齐同音色缺少的页面，至少要有一页已生成的音频。无字页不参与。报价的 `amount` 是本轮微积分上限，`audioPages` 是本次计费页数。
 - 确认后向同一书稿的 `/actions` 提交相同参数和 `maxCost=amount`。用书稿的 `stage=narrating`、`page` 和 `work` 跟踪任务。中断后按已有结果重新报价，失败不会自动追加生成。切换声音并成功生成第一页新音频后，替换草稿中的原旁白。
 - 书稿可含未完成的 `narration`。发布后 `/read` 仅返回当前版本的整套旁白。音色保存在 `narration.narrator`，`narration.clips[page.id]` 保存 `storageKey` 及可选 `durationMs`，播放沿用素材访问授权。没有完整旁白的版本使用设备朗读。
@@ -77,7 +79,9 @@ description: 信封、错误码与 OpenAPI
 
 - `rewrite` 提交正文页 `page` 和 `tone`（short、playful、bedtime、interactive）。完成后页面出现 `proposal`。以 `accept` 或 `dismiss` 和相同页码采纳或放弃，均无需报价。
 - `wordless` 显式清空内页正文和候选，阅读清单以 `wordless=true` 标记。改回非空正文用 `edit`。修改文字后本页及相邻已有图的页标记 `checkImage`，切换上一张仅标记本页。传 `checked` 和页码确认已看过，不生成 AI 检查结果。
-- `finish` 可指定 `pauseBeforePublish=true`。该选项、本地长句或重复提示 `notice`、插画待核对或适龄风险都会让首次入库停在 `proof`。
+- `finish` 可附带 `production`。省略时只生成插画。模式 `mode=read` 只制作图文，`single` 使用一个旁白，`cast` 另需提交完整 `dialogue`。有声模式需提交 `narratorId`、`style`（同 `readingStyle`）。`audition=true` 只授权首个有字正文页，全部无字时使用封面。关闭试听时本次授权包含整书配音。可加 `review=true`，在插画后检查待查页。
+- 合并报价的 `amount` 包含本次插画、检查 `reviewAmount` 和配音 `audioAmount`。试听页下标见 `auditionPage`，缺省为封面。`remaining` 只表示试听后剩余配音的预估费用，不属于此次授权。未生成插画的检查预估用已确认样张作为单图参考，执行仅使用各页实际图片，超过上限暂停。
+- `pauseBeforePublish=true` 在已授权制作完成后暂停入库。图文待核对时先停下，不自动合成。书稿 `plannedNarrator` 保留待用旁白，实际配音成功后以录音信息为准。续作须重新确认费用。组合任务的 `work.combined=true`，`done/total` 以插画、检查、配音任务合计，配音阶段的预算只对应配音。
 - 可选图文检查明确返回适龄风险时，页面带 `safetyHold`，阻止入库及手动忽略。修改后须复查通过。若检查的是当前未修改的成书，也会移出亲子书架，须修订并重新发布后才能重新选入。
 - `review` 对未检查插画逐张报价，总价确认后每页提交一张图、全书分镜与相邻正文。每次只报该页最重要的一项问题。`review.issue` 和 `suggestion` 均为空代表未发现问题。有问题时新结果包含 `severity`（critical 优先处理、major 影响理解、minor 细节建议）。没有结果的页面仍待检查。改图清除本页结果，改字清除本页及相邻页结果。
 - `keep` 和 `reopen` 带 `page`，免费标记或撤回 `review.kept`。不改成书内容，不清空检查记录。

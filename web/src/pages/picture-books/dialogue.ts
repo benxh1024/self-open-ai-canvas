@@ -63,7 +63,7 @@ export function dialogueFor(book: BookDraft, voices: BookNarrator[]): BookDialog
     const names = book.roles?.map((r) => r.name) ?? [];
     const saved = book.dialogue;
     const lead = book.narration?.narrator.id;
-    const narrator = voices.find((v) => v.id === lead) ?? voices[0];
+    const narrator = voices.find((v) => v.id === lead) ?? voices.find((v) => !v.managed);
     return {
         voices: saved?.voices ?? [
             narrator?.id ?? "",
@@ -72,7 +72,7 @@ export function dialogueFor(book: BookDraft, voices: BookNarrator[]): BookDialog
                 const preferred = p?.speechVoiceId ?? (p?.voiceProfileId ? voices.find((v) => v.profileId === p.voiceProfileId)?.id : undefined);
                 if (preferred) return preferred;
                 if (p?.voiceProfileId) return "";
-                const others = voices.filter((v) => v.id !== narrator?.id);
+                const others = voices.filter((v) => !v.managed && (v.profileId ? v.profileId !== narrator?.profileId : v.id !== narrator?.id));
                 return others.length ? others[i % others.length].id : "";
             }),
         ],

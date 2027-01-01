@@ -54,7 +54,7 @@ paths:
       tags: [assets]
       summary: 获取我的角色、当前版本、相关绘本与候选设定
       responses:
-        '200': { description: id 为基础档案 ID，profileId 为内部设定 ID，characterLink 固定核对过的基础版本。disabled 为 true 的设定仅供查看与恢复。 }
+        '200': { description: id 为基础档案 ID，profileId 为内部设定 ID，characterLink 固定核对过的基础版本。voiceVersionId 是当前声音所在的基础版本。disabled 为 true 的设定仅供查看与恢复。 }
     post:
       tags: [assets]
       summary: 通过 profile 新建或通过 source 从本人已入库的绘本保存角色
@@ -71,6 +71,7 @@ paths:
               properties:
                 profile: { $ref: '#/components/schemas/PictureRoleProfile' }
                 characterLink: { $ref: '#/components/schemas/PictureRoleLink' }
+                voiceVersionId: { type: string, description: 从已有角色导入并更换声音时必传该角色的当前版本 ID }
                 source:
                   type: object
                   required: [bookId, version, role]
@@ -101,6 +102,7 @@ paths:
               properties:
                 revision: { type: integer, minimum: 1 }
                 profile: { $ref: '#/components/schemas/PictureRoleProfile' }
+                voiceVersionId: { type: string, description: 更换或移除声音时必传列表返回的当前基础版本 ID。版本冲突返回 409 }
                 characterLink: { $ref: '#/components/schemas/PictureRoleLink' }
                 enabled: { type: boolean, description: 移出时保留历史设定和基础档案 }
       responses:
@@ -199,6 +201,8 @@ paths:
     get:
       tags: [assets]
       summary: 按当前账号可用的语音合成模型列出旁白及角色音色
+      parameters:
+        - { in: query, name: previews, schema: { type: boolean, default: false }, description: 附带本人已入库绘本的可用试听片段，不生成新音频 }
       responses:
         '200':
           description: 音色列表。未配置支持的渠道或价格时可为空。
@@ -220,7 +224,7 @@ paths:
       tags: [assets]
       summary: 读取本人最新书稿和后台制作进度
       responses:
-        '200': { description: 书稿含 revision、stage、page、pages、idea、spent 和可选的 error、family、archived、publishedHold、work。work 含 action（finish 或 review）、done、total 和按本轮速度估算的可选 remainingSeconds。页面可含 wordless、checkImage、safetyHold、props（name、holder、state、visible）和 review（issue、suggestion、severity、kept）。问题等级为 critical、major 或 minor }
+        '200': { description: 书稿含 revision、stage、page、pages、idea、spent 和可选的 error、family、archived、publishedHold、work。work 含 action（finish、review、narratePage 或 narrateBook）、done、total 和可选 remainingSeconds。整书配音共用本轮上限 budget，remainingBudget 为扣除已结算费用后的额度，含当前预留，均以微积分计。页面可含 wordless、checkImage、safetyHold、props（name、holder、state、visible）和 review（issue、suggestion、severity、kept）。问题等级为 critical、major 或 minor }
         '404': { $ref: '#/components/responses/Error' }
   /picture-books/{id}/copies:
     parameters:
@@ -293,7 +297,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/PictureBookAction' }
       responses:
-        '200': { description: amount 为本次微积分上限，images 为本次生成的插画张数，checks 为待检查图数，audioPages 为本次配音页数，audioSegments 为分角色待制作片段数，remaining 为样张之后的预估微积分 }
+        '200': { description: amount 为本次微积分上限，images 为插画张数，checks 为待检查图数，audioPages 为本次配音页数，audioSegments 为分角色待制作片段数。整本组合报价包含 reviewAmount 和 audioAmount，auditionPage 是试听页码（封面 0）。remaining 为样张后插画或试听后配音的预计费用，不含在本次上限中。 }
         '409': { $ref: '#/components/responses/Error' }
   /picture-books/{id}/actions:
     parameters:
@@ -6681,14 +6685,15 @@ components:
             crayon: { $ref: '#/components/schemas/PictureRolePortrait' }
         voiceProfileId: { type: string, description: 当前用户可用的声音档案标识 }
         voiceName: { type: string, description: 名称由服务端按声音档案回填 }
-        speechVoiceId: { type: string, description: 绘本默认音色，取自 narrators }
-        speechVoiceName: { type: string, description: 按可用模型音色回填 }
     PictureBookNarrator:
       type: object
-      required: [id, name, model]
+      required: [id, profileId, name, model]
       properties:
-        id: { type: string, description: 当前渠道模型与系统音色的组合标识 }
-        profileId: { type: string, description: 匹配本人系统声音档案时提供 }
+        id: { type: string, description: 作品选用的渠道模型和音色组合标识 }
+        profileId: { type: string, description: 本人的声音档案 ID，可用于角色的 voiceProfileId }
+        managed: { type: boolean, description: 本人托管音色 }
+        previewStorageKey: { type: string, description: 试听音频资源键 }
+        previewTitle: { type: string, description: 试听片段来源书名 }
         name: { type: string }
         model: { type: string }
     PictureBookAction:
@@ -6696,7 +6701,7 @@ components:
       required: [action, revision]
       additionalProperties: false
       properties:
-        action: { type: string, enum: [sample, finish, redraw, edit, wordless, checked, restore, publish, rewrite, accept, dismiss, review, repair, keep, keepSelected, reopen, favorite, unfavorite, archive, unarchive, select, unselect, saveDialogue, saveReadingStyle, narratePage, narrateBook], description: wordless 将内页改为无字页，checked 确认已核对插画。repair 按建议重画并复查一页，须先报价。keep 保留原图，reopen 重新查看。收藏、归档和亲子选书只带 action 和 revision，制作中不可整理。select 和 unselect 限未归档成书 }
+        action: { type: string, enum: [sample, finish, redraw, edit, wordless, checked, restore, publish, rewrite, accept, dismiss, review, repair, keep, keepSelected, reopen, favorite, unfavorite, archive, unarchive, select, unselect, saveDialogue, saveReadingStyle, setLineStart, narratePage, narrateBook], description: wordless 将内页改为无字页，checked 确认已核对插画。repair 按建议重画并复查一页，须先报价。keep 保留原图，reopen 重新查看。收藏、归档和亲子选书只带 action 和 revision，制作中不可整理。select 和 unselect 限未归档成书 }
         readingStyle:
           type: object
           description: 仅 saveReadingStyle 提交，免费保存全书目标语速及停顿，供新合成与原录音播放使用，语速单位为百分比
@@ -6712,7 +6717,8 @@ components:
               items: { type: integer, minimum: 80, maximum: 150 }
             pause: { type: string, enum: [short, natural, long], description: 自动段间停顿，省略时跟随风格，手动段前停顿优先 }
         multi: { type: boolean, description: narratePage 或 narrateBook 使用已保存的分角色配音 }
-        line: { type: integer, minimum: 0, maximum: 23, description: 仅分角色 narratePage 的正文页可指定。按已保存分工从 0 计，只为指定段报价和制作，成功后仅更新该段 }
+        line: { type: integer, minimum: 0, maximum: 23, description: 分角色正文页 narratePage 或 setLineStart 使用，按已保存分工从 0 计 }
+        startMs: { type: integer, minimum: 0, description: 仅 setLineStart 提交。指定 page 和 line 的原录音播放起点，毫秒计，须小于原时长，0 恢复原录音。免费保存到 narration.parts 对应片段，随版本发布 }
         dialogue:
           type: object
           description: 仅 saveDialogue 提交，免费保存。索引 0 为旁白，其他索引按书稿 roles 顺序从 1 开始。
@@ -6745,7 +6751,19 @@ components:
           uniqueItems: true
           items: { type: integer, minimum: 0, maximum: 12 }
         tone: { type: string, enum: [short, playful, bedtime, interactive], description: 仅 rewrite 必填 }
-        pauseBeforePublish: { type: boolean, description: finish 时主动暂停入库，供家长检查。不会自动提交收费任务 }
+        production:
+          type: object
+          description: 仅用于 finish。省略时只做图文。single 和 cast 必填 narratorId 与 style，cast 另需完整 dialogue。read 不接受语音参数。
+          required: [mode]
+          additionalProperties: false
+          properties:
+            mode: { type: string, enum: [read, single, cast] }
+            review: { type: boolean, description: 插画完成后检查待查页，按页计费 }
+            audition: { type: boolean, description: 仅制作一页试听，关闭时授权制作全书配音 }
+            narratorId: { type: string }
+            style: { $ref: '#/components/schemas/PictureBookAction/properties/readingStyle' }
+            dialogue: { $ref: '#/components/schemas/PictureBookAction/properties/dialogue' }
+        pauseBeforePublish: { type: boolean, description: finish 的已授权步骤完成后暂停入库。试听或图文有待处理提示时始终暂停。 }
         revision: { type: integer, minimum: 1 }
         page: { type: integer, minimum: 0, maximum: 12, description: 封面为 0，正文从 1 开始 }
         text: { type: string, maxLength: 600, description: 新正文、书名或重画要求 }

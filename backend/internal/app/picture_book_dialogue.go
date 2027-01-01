@@ -24,7 +24,42 @@ func (d *bookDocument) speechText(page int) string {
 	return d.Pages[page].Text
 }
 
-func (d *bookDocument) saveDialogue(script *bookDialogue, voices map[string]bookVoiceOption) error {
+// 只有能唯一确定删去了一整段时，才可沿用其余台词的分工、录音和播放起点。
+func (d *bookDocument) retainOtherLines(page int, next string) bool {
+	if page == 0 || d.Dialogue == nil || d.Narration == nil {
+		return false
+	}
+	p := d.Pages[page]
+	parts := d.Narration.Parts[p.ID]
+	lines := d.Dialogue.Pages[page]
+	if len(lines) < 2 || len(parts) != len(lines) || !d.Narration.hasPage(p.ID) {
+		return false
+	}
+	text := []rune(p.Text)
+	cut, start, size := -1, 0, 0
+	for i, line := range lines {
+		if string(text[:start])+string(text[line.End:]) == next {
+			if cut >= 0 {
+				return false
+			}
+			cut, size = i, line.End-start
+		}
+		start = line.End
+	}
+	if cut < 0 {
+		return false
+	}
+	lines = slices.Delete(lines, cut, cut+1)
+	for i := cut; i < len(lines); i++ {
+		lines[i].End -= size
+	}
+	lines[0].PauseMs = 0
+	d.Dialogue.Pages[page] = lines
+	d.Narration.Parts[p.ID] = slices.Delete(parts, cut, cut+1)
+	return true
+}
+
+func (d *bookDocument) validateDialogue(script *bookDialogue, voices map[string]bookVoiceOption) error {
 	if len(d.Pages) != d.Idea.Count+1 || len(script.Pages) != len(d.Pages) || len(script.Voices) != len(d.Roles)+1 {
 		return BadAuthRequest("请按当前书稿核对全书角色和页数")
 	}
@@ -34,7 +69,7 @@ func (d *bookDocument) saveDialogue(script *bookDialogue, voices map[string]book
 		}
 	}
 	for i, lines := range script.Pages {
-		if d.Pages[i].Image == "" || d.Pages[i].SafetyHold || d.PublishedHold {
+		if d.Pages[i].SafetyHold || d.PublishedHold {
 			return BadAuthRequest("请先完成插画并处理适龄提示")
 		}
 		if d.Pages[i].Wordless {
@@ -64,7 +99,17 @@ func (d *bookDocument) saveDialogue(script *bookDialogue, voices map[string]book
 			return BadAuthRequest("台词必须覆盖本页全部文字")
 		}
 	}
-	// 台词没有独立的可写文本。改字时整页失效，换声音时仅清除声音或分段改变的片段。
+	return nil
+}
+
+func (d *bookDocument) saveDialogue(script *bookDialogue, voices map[string]bookVoiceOption) error {
+	if slices.ContainsFunc(d.Pages, func(p bookPage) bool { return p.Image == "" }) {
+		return BadAuthRequest("请先完成插画")
+	}
+	if err := d.validateDialogue(script, voices); err != nil {
+		return err
+	}
+	// 台词没有独立的可写文本。保存分工时仅清除音色或分段改变的片段。
 	if n := d.Narration; n != nil && n.Parts != nil {
 		timingChanged := false
 		for i, p := range d.Pages {

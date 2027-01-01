@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Checkbox, Input } from "antd";
+import { Button, Input } from "antd";
 import { ArrowLeft, BookOpen, CopyPlus, Eye, ImagePlus, PencilLine, RotateCcw, Sparkles } from "lucide-react";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { CachedResourceImage } from "@/components/cached-resource-image";
@@ -11,6 +11,7 @@ import { PageNotes, ProofPanel, RewriteTools, tones, pageIssue, pageLabel as lab
 import { PublishedPreview, SamplePreview } from "./book-preview";
 import { credits, remainingTime, styles } from "./presentation";
 import { ReadingView } from "./reader";
+import { CompletionModal } from "./completion-modal";
 import { BookRoles } from "./roles";
 import { CopyBook } from "./copies";
 import { SpeechStudio, type SpeechJob } from "./speech-studio";
@@ -65,12 +66,17 @@ export function BookEditor({ user, id }: { user: string; id: string }) {
     const [editing, setEditing] = useState<"sample" | "ready" | null>(null);
     const [preview, setPreview] = useState(false);
     const [dialog, setDialog] = useState<"compare" | "wordless" | null>(null);
-    const [pause, setPause] = useState(false);
     const [input, setInput] = useState<{ mode: "edit" | "redraw"; value: string } | null>(null);
     const result = useQuery({ queryKey: key, queryFn: ({ signal }) => getBook(id, signal), refetchInterval: (q) => (bookRunning(q.state.data?.stage) ? 2500 : false), retry: false, refetchOnWindowFocus: false });
     const book = result.data;
     const running = bookRunning(book?.stage);
-    const quote = useQuery({ queryKey: ["picture-books", user, "quote", id, book?.revision, job], queryFn: () => quoteBook(id, { ...job!, revision: book!.revision }), enabled: !!job && !!book && !running, retry: false, staleTime: Infinity });
+    const quote = useQuery({
+        queryKey: ["picture-books", user, "quote", id, book?.revision, job],
+        queryFn: () => quoteBook(id, { ...job!, revision: book!.revision }),
+        enabled: !!job && job.action !== "finish" && !!book && !running,
+        retry: false,
+        staleTime: Infinity,
+    });
     const sampleReady = book?.stage === "sample" && !!book.pages[1]?.storageKey && book.pages.filter((p) => p.storageKey).length === 1;
     const remaining = useQuery({
         queryKey: ["picture-books", user, "quote", id, book?.revision, { action: "finish" }],
@@ -192,10 +198,11 @@ export function BookEditor({ user, id }: { user: string; id: string }) {
             {book.publishedHold && !held && <p role="alert">书架上的版本有适龄风险，无法加入亲子书架。请复查并更新版本。</p>}
             {held && <p role="alert">图文检查标出了适龄风险，请在下方处理并复查。已发布版本如被标记，将无法加入亲子书架。</p>}
             {book.dirty && !!book.version && <p className="pb-series-note">更新版本后，如需在亲子书架展示，请重新选入。</p>}
-            {complete && !held && !book.publishedHold && (
+            {complete && !held && !book.publishedHold && !book.work?.combined && (
                 <SpeechStudio
                     key={id}
                     saveStyle={(readingStyle) => update.mutate({ action: "saveReadingStyle", revision, readingStyle })}
+                    saveStart={(page, line, startMs) => update.mutate({ action: "setLineStart", revision, page, line, startMs })}
                     save={(dialogue) => update.mutate({ action: "saveDialogue", revision, dialogue })}
                     user={user}
                     book={book}
@@ -220,7 +227,7 @@ export function BookEditor({ user, id }: { user: string; id: string }) {
                         </p>
                     ) : remaining.data ? (
                         <p>
-                            还需最多 <b>{credits(remaining.data.amount)}</b> · 含已用合计最多 {credits(remaining.data.amount + book.spent)}
+                            仅制作插画还需最多 <b>{credits(remaining.data.amount)}</b> · 含已用合计最多 {credits(remaining.data.amount + book.spent)}
                         </p>
                     ) : (
                         <p>正在核对剩余费用…</p>
@@ -236,14 +243,26 @@ export function BookEditor({ user, id }: { user: string; id: string }) {
                     {book.error && <Link to="/tasks">查看任务</Link>}
                     {book.work && (
                         <p>
-                            本轮还剩 {book.work.total - book.work.done} {stage === "narrating" ? "段" : "张"}
+                            {book.work.combined ? (
+                                "整本制作 · 已完成 " + book.work.done + " / " + book.work.total + " 项"
+                            ) : (
+                                <>
+                                    本轮还剩 {book.work.total - book.work.done} {stage === "narrating" ? "段" : "张"}
+                                </>
+                            )}
                             {book.work.remainingSeconds ? " · " + remainingTime(book.work) : !book.work.done && book.work.total > 1 ? " · 首项完成后估算时间" : ""}
                         </p>
                     )}
                     {!book.error && <p>可以关闭页面，后台会继续。回到「我的绘本」查看进度和结果。</p>}
+                    {book.work?.combined && <progress aria-label="整本制作进度" max={book.work.total} value={book.work.done} />}
                     {stage === "narrating" ? (
                         <>
-                            {book.work && <progress max={book.work.total} value={book.work.done} />}
+                            {book.work && !book.work.combined && <progress max={book.work.total} value={book.work.done} />}
+                            {book.work?.remainingBudget !== undefined && book.work.budget !== undefined && (
+                                <p>
+                                    本轮上限 {credits(book.work.budget)} · 已结算 {credits(book.work.budget - book.work.remainingBudget)} · 未结算额度 {credits(book.work.remainingBudget)}（含当前预留）
+                                </p>
+                            )}
                             <p>已生成的页面会保留，全部配齐后可试读并更新版本。</p>
                         </>
                     ) : stage === "writing" ? (
@@ -252,7 +271,7 @@ export function BookEditor({ user, id }: { user: string; id: string }) {
                         <p>原图会保留，完成后可切换。</p>
                     ) : stage === "checking" ? (
                         <>
-                            <progress max={pages.length} value={checked} />
+                            {!book.work?.combined && <progress max={pages.length} value={checked} />}
                             <p>
                                 已检查 {checked} / {pages.length} 张，不会自动重画。
                             </p>
@@ -261,7 +280,7 @@ export function BookEditor({ user, id }: { user: string; id: string }) {
                         <p>原文已保留，稍后可回来选择。</p>
                     ) : (
                         <>
-                            <progress max={book.idea.count + 1} value={done} />
+                            {!book.work?.combined && <progress max={book.idea.count + 1} value={done} />}
                             <p>
                                 已完成 {done} / {book.idea.count + 1} 张插画。
                             </p>
@@ -343,6 +362,7 @@ export function BookEditor({ user, id }: { user: string; id: string }) {
                                             placeholder="例如，让小恐龙穿回黄色雨靴"
                                         />
                                         {input.mode === "edit" && !!affected.length && <small>保存后请核对{affected.join("、")}的插画。旧检查结果会清除，不会自动重画。</small>}
+                                        {input.mode === "edit" && selected > 0 && book.narration?.parts?.[page.id] && <small>本页已配音。仅删去可唯一识别的一整段台词时，完整配音页可保留其余录音。其他改字会清除本页配音。</small>}
                                         <div className="pb-options">
                                             {input.mode === "edit" && selected > 0 && !page.wordless && (
                                                 <Button disabled={disabled} onClick={() => setDialog("wordless")}>
@@ -458,9 +478,23 @@ export function BookEditor({ user, id }: { user: string; id: string }) {
                     {update.error && <p role="alert">{update.error.message}</p>}
                 </AppModal>
             )}
+            {job?.action === "finish" && !running && (
+                <CompletionModal
+                    key={revision}
+                    book={book}
+                    user={user}
+                    pending={update.isPending}
+                    error={update.error}
+                    close={() => {
+                        setJob(null);
+                        update.reset();
+                    }}
+                    submit={(action) => update.mutate(action)}
+                />
+            )}
             <AppModal
                 title={job?.action === "redraw" && !pages[job.page].storageKey ? "生成样张" : quoteTitle(job)}
-                open={!!job && !running}
+                open={!!job && job.action !== "finish" && !running}
                 centered
                 cancelText="取消"
                 okText={job?.action === "repair" ? "确认修复并复查" : job?.action === "review" ? "确认检查" : job?.action === "rewrite" ? "生成候选句" : "确认制作"}
@@ -473,7 +507,7 @@ export function BookEditor({ user, id }: { user: string; id: string }) {
                     }
                 }}
                 onOk={() => {
-                    if (job && quote.data) update.mutate({ ...job, revision, maxCost: quote.data.amount, pauseBeforePublish: job.action === "finish" && pause });
+                    if (job && job.action !== "finish" && quote.data) update.mutate({ ...job, revision, maxCost: quote.data.amount, pauseBeforePublish: false });
                 }}
             >
                 {quote.error ? (
@@ -520,7 +554,6 @@ export function BookEditor({ user, id }: { user: string; id: string }) {
                                 <p>{book.idea.original ? "保留原文，按页安排画面" : "生成全书故事和角色设定"}，先画第 1 页。看完样张再决定是否继续。</p>
                             </>
                         )}
-                        {job?.action === "finish" && <p>沿用样张，制作剩余 {quote.data.images} 张插画。完成后自动检查长句和重复文字，有提示时保留书稿等你确认。</p>}
                         {job?.action === "redraw" && <p>{pages[job.page].storageKey ? "只修改这一页，保留原图供切换。" : "沿用现有文字和分镜，以" + styleName + "生成第 1 页样张。封面和其余插画之后单独报价。"}</p>}
                         {job?.action === "repair" && (
                             <>
@@ -531,23 +564,14 @@ export function BookEditor({ user, id }: { user: string; id: string }) {
                         {job?.action === "rewrite" && <p>结合前后文给这一页写一个候选句。你可以保留原文，插画不会变化。</p>}
                         {job?.action === "review" && <p>对照全书分镜和前后文，逐张检查 {quote.data.checks} 张插画，核对适龄性、人物、道具交接和故事衔接。不会自动重画。发现适龄风险时会暂停入库，涉及当前成书时会从亲子书架移出。</p>}
                         <h3>本次最多 {credits(quote.data.amount)}</h3>
-                        {(job?.action === "narratePage" || job?.action === "narrateBook") && <p>按秒计费时，每段至少预留 10 秒，按原始录音时长逐段向上取整到秒结算。未用积分退回，超出单段上限会暂停核对。播放时缩短静音不影响计费。</p>}
+                        {job?.action === "narrateBook" && <p>本轮共用总预算。按段预留，之前节省的额度可用于后续录音。剩余额度不足以预留下一段时，保留已完成的录音，等待重新报价。实际费用超出剩余额度时暂停核对。</p>}
+                        {job?.action === "narratePage" && <p>每段单独设定费用上限，超出时暂停核对。</p>}
+                        {(job?.action === "narratePage" || job?.action === "narrateBook") && <p>按秒计费时，每段至少预留 10 秒，按原始录音逐段向上取整到秒结算。未用预留会退回，播放倍速不影响计费。</p>}
                         {(job?.action === "sample" || (job?.action === "redraw" && !pages[job.page].storageKey)) && <p>含本次在内，整本预计 {credits(quote.data.amount + quote.data.remaining)}。另选的图文检查、改写和重画单独报价。</p>}
                         {job?.action === "repair" && (
                             <p>
                                 含本次合计最多 {credits(book.spent + quote.data.amount)}。{!pages[job.page].safetyHold && "也可取消报价，免费保留原图。"}
                             </p>
-                        )}
-                        {job?.action === "finish" && (
-                            <>
-                                <p>
-                                    已用 {credits(book.spent)}，含本次合计最多 {credits(book.spent + quote.data.amount)}。
-                                </p>
-                                <Checkbox checked={pause} onChange={(event) => setPause(event.target.checked)}>
-                                    入库前停下来，等我检查图文
-                                </Checkbox>
-                                <p>{pause ? "完成后由你确认入库。届时可选 AI 图文检查，另行报价。" : "没有文字、插画核对或适龄提示时，自动存入绘本书架，仅自己可见。"}</p>
-                            </>
                         )}
                         {job?.action !== "narratePage" && job?.action !== "narrateBook" && <p>故事与必要的参考图会发送至配置的模型服务，请勿提供孩子的真实身份信息。</p>}
                         {update.error && (

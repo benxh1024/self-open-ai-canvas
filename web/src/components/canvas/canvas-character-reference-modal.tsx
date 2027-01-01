@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNod
 import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { CharacterVoicePicker } from "@/components/character-voice-picker";
+import { useUserStore } from "@/stores/use-user-store";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { CharacterImageLibrary, CharacterVoiceLibrary, type CanvasMediaTitles } from "@/components/canvas/character-media-library";
 import { characterCoverResourceId, characterInitial, useCharacterCoverSrc } from "@/components/canvas/canvas-character-reference-node";
@@ -127,6 +129,7 @@ function CharacterStudio({ node, assetId, canvasTitles, onUpdated }: { node: Can
     const { t } = useTranslation();
     const { message } = App.useApp();
     const queryClient = useQueryClient();
+    const user = useUserStore((s) => s.user?.id);
     const detailQuery = useQuery({ queryKey: ["character-studio", assetId], queryFn: () => getCharacter(assetId) });
     const detail = detailQuery.data;
     const metadata = node.metadata;
@@ -156,7 +159,7 @@ function CharacterStudio({ node, assetId, canvasTitles, onUpdated }: { node: Can
     const voice = detail?.character.voice;
     const voiceSampleId = voice?.profile.sampleResourceId || "";
     // 已绑定的样本如果在画布上被重命名，展示时跟随画布名；重新绑定时会把新名字写回声音档案。
-    const voiceName = (voiceSampleId && canvasTitles.get(voiceSampleId)) || voice?.profile.name || metadata?.characterVoiceName || "";
+    const voiceName = (voiceSampleId && canvasTitles.get(voiceSampleId)) || voice?.profile.name || (!detail && metadata?.characterVoiceName) || "";
 
     const commit = async (key: string, work: () => Promise<ProjectCharacterDetail>, success: string, nextSelectedOutfitId?: string) => {
         setBusyKey(key);
@@ -166,6 +169,10 @@ function CharacterStudio({ node, assetId, canvasTitles, onUpdated }: { node: Can
             if (targetOutfitId) setSelectedOutfitId(targetOutfitId);
             queryClient.setQueryData(["character-studio", assetId], next);
             void queryClient.invalidateQueries({ queryKey: ["characters"] });
+            void queryClient.invalidateQueries({ queryKey: ["asset-library"] });
+            void queryClient.invalidateQueries({ queryKey: ["picture-books", user, "roles"] });
+            void queryClient.invalidateQueries({ queryKey: ["picture-books", user, "characters"] });
+            void queryClient.invalidateQueries({ queryKey: ["character-voices", user] });
             onUpdated?.(next, targetOutfitId);
             message.success(success);
         } catch (error) {
@@ -288,6 +295,19 @@ function CharacterStudio({ node, assetId, canvasTitles, onUpdated }: { node: Can
                                     </button>
                                 </div>
                             ) : null}
+                            {user && detail && (
+                                <div className="grid gap-2">
+                                    <strong>角色默认声音</strong>
+                                    <CharacterVoicePicker
+                                        user={user}
+                                        value={voice?.profile.id}
+                                        name={voice?.profile.name}
+                                        disabled={!!busyKey}
+                                        onSelect={(voiceProfileId) => void commit(voiceProfileId, () => bindCharacterVoice(assetId, { voiceProfileId, instructions: voice?.instructions }), t("canvasA.characterLibrary.voiceBound"))}
+                                    />
+                                    <small>选择后立即保存，绘本和素材库共用同一声音。已保存的绘本不会改动。</small>
+                                </div>
+                            )}
                             <CharacterVoiceLibrary currentResourceId={voiceSampleId} busyKey={busyKey} canvasTitles={canvasTitles} onPick={(id, title) => void bindVoice(id, title)} onUpload={(file) => void upload(file, "audio")} />
                         </div>
                     ) : null}

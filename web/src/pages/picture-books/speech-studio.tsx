@@ -53,13 +53,62 @@ function SplitLine({ words, disabled, split }: { words: string; disabled: boolea
     );
 }
 
-export function SpeechStudio({ book, user, disabled, quote, save, saveStyle }: { saveStyle: (style: ReadingStyle) => void; book: BookDraft; user: string; disabled: boolean; quote: (job: SpeechJob) => void; save: (script: BookDialogue) => void }) {
+function LineStart({ title, duration, saved, disabled, preview, save }: { title: string; duration: number; saved: number; disabled: boolean; preview: (ms: number) => void; save: (ms: number) => void }) {
+    const [value, setValue] = useState<number>();
+    if (value === undefined)
+        return (
+            <Button size="small" type="text" aria-label={title + "调整起点"} disabled={disabled} onClick={() => setValue(saved)}>
+                {saved ? "起点 " + (saved / 1000).toFixed(2) + " 秒" : "调整起点"}
+            </Button>
+        );
+    return (
+        <div className="pb-line-start">
+            <label>
+                跳过开头 {(value / 1000).toFixed(2)} 秒
+                <input type="range" aria-label={title + "跳过开头"} min={0} max={duration - 1} step={10} value={value} disabled={disabled} onChange={(event) => setValue(event.currentTarget.valueAsNumber)} />
+            </label>
+            <div className="pb-options">
+                <Button size="small" onClick={() => preview(value)}>
+                    从这里听
+                </Button>
+                <Button size="small" disabled={disabled || !value} onClick={() => setValue(0)}>
+                    恢复从头
+                </Button>
+                <Button size="small" disabled={disabled || value === saved} onClick={() => save(value)}>
+                    保存起点
+                </Button>
+                <Button size="small" type="text" onClick={() => setValue(undefined)}>
+                    取消
+                </Button>
+            </div>
+            <small>先试听，确认没有跳过正文。免费保存，保留原录音。</small>
+        </div>
+    );
+}
+
+export function SpeechStudio({
+    book,
+    user,
+    disabled,
+    quote,
+    save,
+    saveStyle,
+    saveStart,
+}: {
+    saveStart: (page: number, line: number, ms: number) => void;
+    saveStyle: (style: ReadingStyle) => void;
+    book: BookDraft;
+    user: string;
+    disabled: boolean;
+    quote: (job: SpeechJob) => void;
+    save: (script: BookDialogue) => void;
+}) {
     const track = book.narration;
     const savedStyle = book.readingStyle ?? naturalStyle;
     const [style, setStyle] = useState<ReadingStyle>();
     const readingStyle = style ?? savedStyle;
     const audition = useRef<Audition>(null);
-    const [open, setOpen] = useState(false);
+    const [open, setOpen] = useState(!disabled && book.stage === "proof" && !!(book.narration || book.plannedNarrator));
     const [selection, select] = useState<string>();
     const [chosen, choose] = useState<number>();
     const [mode, setMode] = useState<boolean>();
@@ -82,7 +131,8 @@ export function SpeechStudio({ book, user, disabled, quote, save, saveStyle }: {
     const pending = pages.filter((i) => script.pages[i]?.some((l) => l.speaker < 0));
     const missing = script.voices.some((id, i) => !catalog.some((v) => v.id === id) && (id !== "" || script.pages.some((ls) => ls?.some((l) => l.speaker === i))));
     const changed = multi && (draft?.revision === book.revision || !book.dialogue || pages.some((i) => !book.dialogue?.pages[i]?.length));
-    const voice = multi ? catalog.find((v) => v.id === script.voices[0]) : (catalog.find((v) => v.id === (selection ?? track?.narrator.id)) ?? catalog[0]);
+    const voice = multi ? catalog.find((v) => v.id === script.voices[0]) : (catalog.find((v) => v.id === (selection ?? track?.narrator.id ?? book.plannedNarrator)) ?? catalog.find((v) => !v.managed));
+    const sharedNarrator = multi && voice && script.voices.slice(1).some((id) => id === voice.id || (voice.profileId && catalog.find((v) => v.id === id)?.profileId === voice.profileId));
     const same = !!track && multi === !!track.parts && voice?.id === track.narrator.id;
     const savedLines = book.dialogue?.pages[page];
     const parts = track?.parts?.[book.pages[page].id];
@@ -122,6 +172,7 @@ export function SpeechStudio({ book, user, disabled, quote, save, saveStyle }: {
                 </small>
                 {open ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
             </button>
+            {book.plannedNarrator && !track && !disabled && <small>已保留讲述设置。请先核对图文，再为本页配音。继续制作需重新确认报价。</small>}
             {track && remaining > 0 && <small>还差 {remaining} 页。未配齐时发布，阅读器会使用设备朗读。</small>}
             {track && !remaining && book.dirty && <small>配音已齐。请先试读书稿，再保存到书架。</small>}
             {open && (
@@ -161,13 +212,14 @@ export function SpeechStudio({ book, user, disabled, quote, save, saveStyle }: {
                                                 options={options}
                                                 onChange={(value) => assign({ ...script, voices: script.voices.map((v, j) => (j === i ? (value ?? "") : v)) })}
                                             />
-                                            {!found && (script.voices[i] || pref?.voiceProfileId) && <small>原声音不可用，请重新选择。</small>}
+                                            {found && found.profileId && found.profileId === pref?.voiceProfileId && <small>沿用角色声音</small>}
+                                            {!found && (script.voices[i] || pref?.voiceProfileId || pref?.speechVoiceId) && <small>此声音暂不能直接配音，请为本书选择音色。</small>}
                                         </label>
                                     );
                                 })}
                             </div>
                             <small>旁白读书名、场景和动作，角色读对白。建议给旁白选一种稳定、与角色不同的声音。换旁白只清除书稿中的旁白录音，已配好的角色对白保留。</small>
-                            {script.voices[0] && script.voices.slice(1).includes(script.voices[0]) && <small role="status">旁白与角色正在使用同一种音色，听起来可能不易区分。</small>}
+                            {sharedNarrator && <small role="status">旁白与角色正在使用同一种音色，听起来可能不易区分。</small>}
                             <small>已按引号和说话提示初分台词，请逐页核对。没有引号的句子也能指定角色。</small>
                         </>
                     )}
@@ -235,6 +287,17 @@ export function SpeechStudio({ book, user, disabled, quote, save, saveStyle }: {
                                                     {part?.storageKey ? "重做本句报价" : "制作本句报价"}
                                                 </Button>
                                             )}
+                                            {part?.durationMs && !changed ? (
+                                                <LineStart
+                                                    key={part.storageKey + ":" + (part.startMs ?? 0)}
+                                                    title={rowTitle}
+                                                    duration={part.durationMs}
+                                                    saved={part.startMs ?? 0}
+                                                    disabled={disabled || pendingStyle}
+                                                    preview={(startMs) => audition.current?.playLine({ ...part, startMs }, j)}
+                                                    save={(ms) => saveStart(page, j, ms)}
+                                                />
+                                            ) : null}
                                             {part?.durationMs ? (
                                                 <small>
                                                     原音 {(part.durationMs / 1000).toFixed(1)} 秒 · 合成 {part.synthesisRate ?? 100}%

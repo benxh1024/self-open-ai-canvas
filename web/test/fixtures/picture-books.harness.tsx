@@ -1,5 +1,5 @@
 import { afterAll, expect, mock, spyOn, test } from "bun:test";
-import type { RoleCard, RoleProfile, BookAction, BookCard, BookDraft, BookPosition, PictureBookIdea } from "@/services/api/picture-books";
+import type { RoleCard, RoleProfile, BookNarrator, BookAction, BookCard, BookDraft, BookPosition, PictureBookIdea } from "@/services/api/picture-books";
 import { Window } from "happy-dom";
 
 const dom = new Window({ url: "http://localhost/picture-books/book/read" });
@@ -25,7 +25,7 @@ mock.module("@/components/cached-resource-image", () => ({ CachedResourceImage: 
 const copied: unknown[] = [];
 const submitted: BookAction[] = [];
 const narrator = { id: "speech:nova", name: "Nova", model: "语音合成" };
-let voiceOptions = [narrator];
+let voiceOptions: BookNarrator[] = [narrator];
 const audioReads: string[] = [];
 let rejectAudio = false;
 mock.module("@/services/api/resources", () => ({
@@ -223,7 +223,12 @@ mock.module("@/services/api/picture-books", () => ({
     quoteBook: async (_: string, action: BookAction) => {
         quotes.push(action);
         if (action.action === "narrateBook" || action.action === "narratePage") return { amount: action.action === "narrateBook" ? 800000 : 100000, audioPages: action.action === "narrateBook" ? 8 : 1, images: 0, remaining: 0 };
-        if (action.action === "finish") return { amount: 32000000, images: 8, remaining: 0 };
+        if (action.action === "finish") {
+            const plan = action.production;
+            const audio = plan && plan.mode !== "read" ? (plan.audition ? 1 : 9) : 0;
+            const checks = plan?.review ? 9 : 0;
+            return { amount: 32000000 + (audio + checks) * 100000, images: 8, remaining: audio === 1 ? 800000 : 0, audioPages: audio, auditionPage: 1, audioAmount: audio * 100000, checks, reviewAmount: checks * 100000 };
+        }
         return { amount: 4100000, images: 1, checks: 1, remaining: 0 };
     },
     updateBook: async (_: string, action: BookAction) => {
@@ -436,7 +441,31 @@ test("选择灵感要先确认，样张显示真实续作费用，书稿可免�
         );
         expect(quotes.at(-1)).toEqual({ action: "finish", revision: 12 });
         await click(".pb-sample .ant-btn-primary");
+        await act(async () => {
+            await Bun.sleep(30);
+        });
         expect(document.querySelector(".pb-quote")?.textContent).toContain("本次最多 32 积分");
+        expect(document.querySelector(".pb-completion-modes [aria-pressed=true]")?.textContent).toContain("亲子共读");
+        await click(".pb-completion-modes button:nth-child(2)");
+        for (let i = 0; i < 2; i++)
+            await act(async () => {
+                await Bun.sleep(35);
+            });
+        expect(quotes.at(-1)?.production).toMatchObject({ mode: "single", audition: true, narratorId: narrator.id, review: false });
+        expect(document.querySelector(".pb-completion-bill")?.textContent).toContain("本次最多 32.1 积分");
+        expect(document.querySelector(".pb-completion-bill")?.textContent).toContain("其余配音预计 0.8 积分");
+        await click(".pb-completion input[type=checkbox]");
+        await act(async () => {
+            await Bun.sleep(35);
+        });
+        expect(quotes.at(-1)?.production).toMatchObject({ mode: "single", audition: false });
+        expect(document.querySelector(".pb-completion-bill")?.textContent).toContain("本次最多 32.9 积分");
+        await click(".pb-completion-modes button:nth-child(3)");
+        await act(async () => {
+            await Bun.sleep(35);
+        });
+        expect(quotes.at(-1)?.production).toMatchObject({ mode: "cast", audition: false, dialogue: { voices: [narrator.id] } });
+        expect(submitted.length).toBe(before);
         await click(".ant-modal-close");
         await render("proof");
         await act(async () =>
@@ -898,8 +927,29 @@ test("分角色配音按码点切分，明确的对白自动选人，遇到未�
         ],
     };
     expect(dialogueFor(book, [narrator, { ...narrator, id: "echo" }]).voices).toEqual([narrator.id, "echo", ""]);
+    const fresh = { ...book, profiles: [{ ...libraryRoles[0].profile, voiceProfileId: "shared" }, libraryRoles[1].profile] };
+    const options = [{ ...narrator, id: "private", managed: true, profileId: "mine" }, narrator, { ...narrator, id: "new-route", profileId: "shared" }];
+    expect(dialogueFor(fresh, options).voices.slice(0, 2)).toEqual([narrator.id, "new-route"]);
+    const assigned = { voices: [narrator.id, "other", "private"], pages: [] };
+    expect(dialogueFor({ ...fresh, dialogue: assigned }, options).voices).toEqual(assigned.voices);
 });
 
+test("相同档案合并模型，已入库试听只用于预览，保留私人音色与样本分组", async () => {
+    const { characterVoiceChoices } = await import("@/components/character-voice-picker");
+    const sample = { id: "file", name: "松果", provider: "sample", sampleResourceId: "audio", voiceKey: "file", language: "", timbre: "", compatibleModels: [], status: "active" };
+    const choices = characterVoiceChoices(
+        [sample],
+        [
+            { ...narrator, profileId: "same" },
+            { ...narrator, profileId: "same", id: "other", model: "第二个模型", previewTitle: "原书", previewStorageKey: "resource:one" },
+            { ...narrator, id: "personal", profileId: "mine", managed: true },
+        ],
+    );
+    expect(choices).toHaveLength(3);
+    expect(choices[0]).toMatchObject({ id: "same", sample: "one", previewTitle: "原书", models: [narrator.model, "第二个模型"] });
+    expect(choices[1].group).toBe("我的声音");
+    expect(choices[2]).toMatchObject({ group: "声音样本", sample: "audio", models: [] });
+});
 test("分角色分段、合并、免费保存后才能发起多段试听报价", async () => {
     const host = document.createElement("div");
     document.body.appendChild(host);
@@ -907,13 +957,14 @@ test("分角色分段、合并、免费保存后才能发起多段试听报价",
     const client = new QueryClient();
     const save = mock((script: NonNullable<BookDraft["dialogue"]>) => script);
     const saveStyle = mock(() => {});
+    const saveStart = mock(() => {});
     const quote = mock(() => {});
     const book = { ...published, roles: libraryRoles.map((r) => r.profile), pages: published.pages.map((p, i) => (i === 1 ? { ...p, text: "圆圆说：“好呀！”" } : p)) };
     const render = async (value: BookDraft) => {
         await act(async () =>
             root.render(
                 <QueryClientProvider client={client}>
-                    <SpeechStudio book={value} user="owner" disabled={false} save={save} saveStyle={saveStyle} quote={quote} />
+                    <SpeechStudio book={value} user="owner" disabled={false} save={save} saveStyle={saveStyle} saveStart={saveStart} quote={quote} />
                 </QueryClientProvider>,
             ),
         );
@@ -921,7 +972,11 @@ test("分角色分段、合并、免费保存后才能发起多段试听报价",
     const button = (title: string) => Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.replaceAll(" ", "") === title)!;
     const click = async (label: string) => act(async () => button(label).click());
     try {
-        voiceOptions = [narrator, { ...narrator, id: "other", name: "Echo" }];
+        voiceOptions = [
+            { ...narrator, profileId: "shared" },
+            { ...narrator, id: "other", name: "Echo" },
+            { ...narrator, id: "second", profileId: "shared" },
+        ];
         await render(book);
         await act(async () => host.querySelector<HTMLButtonElement>(".pb-speech-toggle")!.click());
         await act(async () => {
@@ -945,10 +1000,12 @@ test("分角色分段、合并、免费保存后才能发起多段试听报价",
             { end: 9, speaker: 1 },
         ]);
         expect(quote).toHaveBeenCalledTimes(0);
+        await render({ ...book, dialogue: { ...script, voices: [narrator.id, "second", "other"] }, revision: book.revision + 1 });
+        expect(host.textContent).toContain("旁白与角色正在使用同一种音色");
         await render({ ...book, dialogue: script, revision: book.revision + 1 });
         await click("本页试听报价");
         expect(quote).toHaveBeenCalledWith({ action: "narratePage", narratorId: narrator.id, page: 1, multi: true });
-        await render({ ...book, dialogue: script, revision: book.revision + 2, narration: { narrator, clips: {}, parts: { "1": [{ storageKey: "resource:first" }, { storageKey: "resource:second" }] } } });
+        await render({ ...book, dialogue: script, revision: book.revision + 2, narration: { narrator, clips: {}, parts: { "1": [{ storageKey: "resource:first", durationMs: 100 }, { storageKey: "resource:second" }] } } });
         await click("沉浸式故事");
         await click("舒缓");
         const slider = host.querySelector<HTMLInputElement>('[aria-label="圆圆语速"]')!;
@@ -971,6 +1028,20 @@ test("分角色分段、合并、免费保存后才能发起多段试听报价",
         expect(audioReads.at(-1)).toBe("resource:second");
         expect(quote).toHaveBeenCalledTimes(1);
         await click("撤销风格调整");
+        await click("调整起点");
+        const offset = host.querySelector<HTMLInputElement>('[aria-label$="跳过开头"]')!;
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, "value")!.set!.call(offset, "40");
+            offset.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        await click("从这里听");
+        expect(sources.at(-1)!.buffer!.length).toBe(480);
+        await click("保存起点");
+        expect(saveStart).toHaveBeenCalledWith(1, 0, 40);
+        expect(quote).toHaveBeenCalledTimes(1);
+        await click("恢复从头");
+        expect(button("保存起点").disabled).toBe(true);
+        await click("取消");
         await click("重做本句报价");
         expect(quote).toHaveBeenLastCalledWith({ action: "narratePage", narratorId: narrator.id, page: 1, multi: true, line: 0 });
         expect(host.textContent).toContain("段前停顿");
@@ -1039,6 +1110,47 @@ test("已保存的旁白按页播放，暂停、重听、切页、加载失败�
     } finally {
         await act(async () => root.unmount());
         rejectAudio = false;
+    }
+});
+
+test("自动朗读只预取下一页，切到末页复用预取音频，预取失败可手动重听", async () => {
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    const pages = published.pages.slice(0, 3);
+    const clips = Object.fromEntries(pages.map((p) => [p.id, { storageKey: "resource:pre" + p.id }]));
+    const button = (name: string) => Array.from(host.querySelectorAll("button")).find((b) => b.textContent === name)!;
+    const at = audioReads.length;
+    try {
+        await act(async () =>
+            root.render(
+                <MemoryRouter>
+                    <ReadingView book={{ title: "预取", pages, narration: { narrator, clips } }} />
+                </MemoryRouter>,
+            ),
+        );
+        await act(async () => button("听故事").click());
+        await act(async () => {
+            await Bun.sleep(430);
+        });
+        expect(audioReads.slice(at)).toEqual(["resource:pre0", "resource:pre1"]);
+        await act(async () => sources.at(-1)!.onended!());
+        expect(audioReads.length - at).toBe(2);
+        rejectAudio = true;
+        await act(async () => {
+            await Bun.sleep(430);
+        });
+        rejectAudio = false;
+        expect(audioReads.at(-1)).toBe("resource:pre2");
+        expect(host.textContent).not.toContain("无法播放");
+        await act(async () => sources.at(-1)!.onended!());
+        expect(host.textContent).toContain("无法播放");
+        expect(audioReads.length - at).toBe(3);
+        await act(async () => button("听故事").click());
+        expect(audioReads.length - at).toBe(4);
+        expect(button("暂停")).toBeDefined();
+    } finally {
+        rejectAudio = false;
+        await act(async () => root.unmount());
     }
 });
 
@@ -1504,7 +1616,9 @@ test("角色沿用基础身份、形象和声音，核对设定和恢复均不�
         await click("用于绘本");
         expect(document.querySelectorAll(".pb-source-images button")).toHaveLength(2);
         expect(document.querySelector(".pb-role-voice")?.textContent).toContain("松果");
-        await click("从声音库选择");
+        await click("更换声音");
+        expect(document.querySelectorAll(".pb-role-voice .ant-select")).toHaveLength(1);
+        expect(document.querySelector(".pb-role-voice")?.textContent).not.toContain("绘本配音 · 默认音色");
         expect(document.querySelector(".pb-role-voice .ant-select")?.textContent).toContain("松果");
         await click("立体黏土", ".pb-role-form button");
         expect(document.querySelector(".pb-profile-top .pb-portrait")?.textContent).toBe("resource:clay");
@@ -1520,6 +1634,7 @@ test("角色沿用基础身份、形象和声音，核对设定和恢复均不�
         await click("保存绘本设定");
         expect(savedRoles.at(-1)).toMatchObject({ name: "果果", look: "长耳朵" });
         expect(savedRoles.at(-1)?.voiceProfileId).toBeUndefined();
+        expect(savedRoles.at(-1)?.speechVoiceId).toBeUndefined();
         expect(linkChanges.at(-1)).toEqual(["card", link]);
         await click("编辑");
         expect(document.querySelector(".pb-role-form")?.textContent).toContain("只更新绘本设定");

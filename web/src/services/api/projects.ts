@@ -568,7 +568,7 @@ export function replaceCharacterRepresentations(assetId: string, representations
     return http.put<ProjectCharacterDetail>(`/characters/${encodeURIComponent(assetId)}/representations`, { representations, ...(definition ? { definition } : {}) });
 }
 
-export function bindCharacterVoice(assetId: string, input: { sampleResourceId?: string; voiceName?: string; instructions?: string }) {
+export function bindCharacterVoice(assetId: string, input: { voiceProfileId?: string; sampleResourceId?: string; voiceName?: string; instructions?: string }) {
     return http.put<ProjectCharacterDetail>(`/characters/${encodeURIComponent(assetId)}/voice`, input);
 }
 

@@ -18,6 +18,9 @@ import (
 )
 
 type bookQuote struct {
+	ReviewAmount  int64 `json:"reviewAmount,omitempty"`
+	AudioAmount   int64 `json:"audioAmount,omitempty"`
+	AuditionPage  int   `json:"auditionPage,omitempty"`
 	AudioSegments int   `json:"audioSegments,omitempty"`
 	AudioPages    int   `json:"audioPages,omitempty"`
 	Amount        int64 `json:"amount"`
@@ -27,12 +30,14 @@ type bookQuote struct {
 }
 
 type bookBatch struct {
+	Total    int       `json:"total,omitempty"`
 	Started  time.Time `json:"started"`
 	LastDone time.Time `json:"lastDone,omitzero"`
 	Done     int       `json:"done"`
 }
 
 type bookJob struct {
+	Next               *bookJob         `json:"next,omitempty"`
 	Speech             *bookSpeechPlan  `json:"speech,omitempty"`
 	Batch              *bookBatch       `json:"batch,omitempty"`
 	Action             string           `json:"action"`
@@ -176,6 +181,9 @@ func (s *Service) planBookJob(user string, d *bookDocument, req PictureBookActio
 		}
 		job.ImageCost = prepared.Order.AmountMicrocredits
 		job.Quote.Amount += job.TextCost + job.ImageCost*int64(job.Quote.Images)
+		if req.Production != nil {
+			return s.planBookCompletion(user, d, req.Production, job)
+		}
 		return job, nil
 	}
 	return nil, BadAuthRequest("暂无支持方形插画和参考图的已定价模型，请联系管理员")
@@ -284,6 +292,10 @@ func (d *bookDocument) nextBookStep() {
 	switch job.Action {
 	case "narratePage", "narrateBook":
 		if len(job.Speech.Steps) == 0 {
+			if job.Batch != nil && job.Batch.Total > 0 && job.Action == "narrateBook" && !job.PauseBeforePublish && d.narrationComplete() {
+				d.Stage = "binding"
+				return
+			}
 			d.endBookEdit()
 			return
 		}
@@ -305,7 +317,11 @@ func (d *bookDocument) nextBookStep() {
 				return
 			}
 		}
-		d.endBookEdit()
+		if job.Batch != nil && job.Batch.Total > 0 {
+			d.finishIllustrations()
+		} else {
+			d.endBookEdit()
+		}
 		return
 	case "sample":
 		if len(d.Pages) == 0 {
@@ -324,11 +340,11 @@ func (d *bookDocument) nextBookStep() {
 				return
 			}
 		}
-		if job.PauseBeforePublish || d.checkCopy() || slices.ContainsFunc(d.Pages, func(p bookPage) bool { return p.SafetyHold || p.CheckImage }) {
-			d.endBookEdit()
+		if job.Next != nil && job.Next.Action == "review" {
+			d.nextBookJob()
 			return
 		}
-		d.Stage = "binding"
+		d.finishIllustrations()
 		return
 	case "redraw", "repair":
 		d.Stage, d.Page = "drawing", job.Page
@@ -468,6 +484,17 @@ func (s *Service) submitBookStep(asset *model.Asset, d *bookDocument) error {
 	if prepared.Order == nil || job.Speech != nil && prepared.Order.ChannelModelID != speechModel {
 		return BadAuthRequest("计费配置有变，请重新确认费用")
 	}
+	// 仍按原单段报价校验模型与预留。整书串行执行，只有上段已结算才会签发下一段。
+	if job.Speech != nil && job.Speech.Remaining != nil {
+		left := *job.Speech.Remaining
+		if left < prepared.Order.AmountMicrocredits || left > job.Quote.Amount {
+			return BadAuthRequest("本轮配音剩余额度不足以预留下一段，已保留完成的录音，请重新报价补齐")
+		}
+		if prepared.Order.BillingMode == "per_second" {
+			prepared.Order.ChargeLimitMicrocredits = left
+			task.AuthorizedChargeMicrocredits = left
+		}
+	}
 	var input map[string]any
 	if err = json.Unmarshal([]byte(task.InputJSON), &input); err != nil {
 		return err
@@ -578,6 +605,13 @@ func (s *Service) advanceBook(asset model.Asset) error {
 			return s.commitBook(&asset, &d, bookWrite{})
 		}
 		return nil
+	}
+	if d.Job.Speech != nil && d.Job.Speech.Remaining != nil {
+		left := d.Job.Speech.Remaining
+		if charged < 0 || charged > *left {
+			return BadAuthRequest("本轮配音结算金额异常，请核对费用")
+		}
+		*left -= charged
 	}
 	d.Error = ""
 	d.Spent += charged
