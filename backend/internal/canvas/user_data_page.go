@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/model"
 )
 
 func (s *Service) UserAssetsByIDs(userID string, ids []string) ([]json.RawMessage, error) {
@@ -29,6 +30,9 @@ func (s *Service) UserAssetsByIDs(userID string, ids []string) ([]json.RawMessag
 	}
 	result := make([]json.RawMessage, 0, len(assets))
 	for _, asset := range assets {
+		if model.IsPictureBookAsset(asset.Kind) {
+			continue
+		}
 		if payload := ClientAssetPayload(asset); len(payload) > 0 {
 			result = append(result, payload)
 		}

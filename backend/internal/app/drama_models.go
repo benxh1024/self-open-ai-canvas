@@ -92,6 +92,11 @@ func (s *Service) validateDramaVideoSettings(settings DramaSettings) error {
 // dramaModelOptions 列出某能力下的平台模型：可由服务端无人值守执行的进入 options，
 // 其余带原因进入 unavailable。候选与创作端目录同源（不带意图过滤），避免“别处能选、这里看不到”。
 func (s *Service) dramaModelOptions(userID string, capability string) ([]DramaModelOption, []DramaModelUnavailable, error) {
+	return s.productionModelOptions(userID, capability, production.AssetImageRatio)
+}
+
+// 短剧场景图要求横版，绘本插画要求正方形。按各自实际画幅筛选同一用户的模型目录。
+func (s *Service) productionModelOptions(userID, capability, imageRatio string) ([]DramaModelOption, []DramaModelUnavailable, error) {
 	access, err := s.userGroupAccess(userID)
 	if err != nil {
 		return nil, nil, err
@@ -109,6 +114,9 @@ func (s *Service) dramaModelOptions(userID string, capability string) ([]DramaMo
 			reason = "模型暂不可用或未配置有效价格"
 		} else {
 			reason = s.dramaChoiceIssue(access, choice, capability)
+			if reason == "" && capability == "image" {
+				reason = s.dramaImageRequestFor(choice, imageRatio, "").Issue
+			}
 		}
 		if reason != "" {
 			unavailable = append(unavailable, DramaModelUnavailable{Choice: choice, Reason: reason})
@@ -216,12 +224,6 @@ func (s *Service) dramaChoiceIssue(access *userGroupAccess, choice DramaModelCho
 		// 一个作品画幅都给不出的模型对短剧没有用；能给出部分画幅的由前端按作品画幅置灰。
 		if len(profile.ratios()) == 0 {
 			return profile.screen(production.AspectRatios[0], "").Issue
-		}
-	}
-	if capability == "image" {
-		// 场景与道具参考图固定横版 16:9：给不出接近尺寸的模型会把它们画成方图。
-		if request := s.dramaImageRequestFor(choice, production.AssetImageRatio, ""); request.Issue != "" {
-			return request.Issue
 		}
 	}
 	return ""

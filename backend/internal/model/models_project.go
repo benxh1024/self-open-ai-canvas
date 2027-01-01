@@ -98,19 +98,29 @@ type AnnouncementImageDraft struct {
 	CreatedAt  time.Time `json:"createdAt" gorm:"index"`
 }
 
+const PictureBookKind = "picture_book"
+const PictureBookRoleKind = "picture_book_role"
+
+func IsPictureBookAsset(kind string) bool {
+	return kind == PictureBookKind || kind == PictureBookRoleKind
+}
+
 type Asset struct {
-	CreatedBy        string             `json:"-" gorm:"size:36"`
-	ID               string             `json:"id" gorm:"primaryKey;size:80"`
-	UserID           string             `json:"userId" gorm:"index;size:36;index:idx_assets_user_updated,priority:1"`
-	FolderID         string             `json:"folderId,omitempty" gorm:"index;size:36"`
-	Kind             string             `json:"kind" gorm:"index;size:24"`
-	Category         AssetCategory      `json:"category" gorm:"index;size:32"`
-	Status           AssetVersionStatus `json:"status" gorm:"index;size:24"`
-	PrimaryVersionID string             `json:"primaryVersionId,omitempty" gorm:"index;size:36"`
-	Title            string             `json:"title" gorm:"size:240"`
-	PayloadJSON      string             `json:"payloadJson" gorm:"type:text"`
-	CreatedAt        time.Time          `json:"createdAt"`
-	UpdatedAt        time.Time          `json:"updatedAt" gorm:"index:idx_assets_user_updated,priority:2"`
+	// 绘本设定沿用资产版本链，业务侧只用其主体 ID 选择角色。
+	CharacterAssetID    string             `json:"-" gorm:"size:80;uniqueIndex:idx_book_character_identity,where:kind = 'picture_book_role' AND character_asset_id <> ''"`
+	CreatedBy           string             `json:"-" gorm:"size:36"`
+	ID                  string             `json:"id" gorm:"primaryKey;size:80"`
+	UserID              string             `json:"userId" gorm:"index;size:36;index:idx_assets_user_updated,priority:1"`
+	FolderID            string             `json:"folderId,omitempty" gorm:"index;size:36"`
+	Kind                string             `json:"kind" gorm:"index;size:24"`
+	Category            AssetCategory      `json:"category" gorm:"index;size:32"`
+	Status              AssetVersionStatus `json:"status" gorm:"index;size:24"`
+	PrimaryVersionID    string             `json:"primaryVersionId,omitempty" gorm:"index;size:36"`
+	ReadingProgressJSON string             `json:"-" gorm:"type:text"`
+	Title               string             `json:"title" gorm:"size:240"`
+	PayloadJSON         string             `json:"payloadJson" gorm:"type:text"`
+	CreatedAt           time.Time          `json:"createdAt"`
+	UpdatedAt           time.Time          `json:"updatedAt" gorm:"index:idx_assets_user_updated,priority:2"`
 }
 
 // AssetFolder 是用户素材库的一层自定义分类；业务分类仍由 Asset.Category 表达。

@@ -5,6 +5,36 @@ description: 影策后端核心持久化表与状态边界
 
 # 后端数据库
 
+## 个人绘本
+
+分角色配音使用书稿 JSON 中的 `dialogue.voices` 和 `dialogue.pages` 固定声音与分工。角色设定可选 `speechVoiceId` 和 `speechVoiceName`。制作中的 `job.speech.cast` 固定本轮角色音色与模型，`steps` 按段保存页号、段序号、说话人及费用上限。音频按播放顺序写入 `narration.parts[pageId]`，未完成片段的资源键为空。成书只收录配齐的音频，不附带分工草稿。沿用 v136，无需迁移。回退旧程序前需等待任务结束、停写并备份，旧程序不能处理多段音频和分工。
+
+书稿和版本 JSON 的 `readingStyle` 保存预设、旁白与角色默认语速、可选的逐角色语速数组 `roleRates` 和自动段间停顿 `pause`。数组与书稿的角色顺序一致。制作计划的每一步和成功录音都记录 `synthesisRate`，以便同页混用不同合成语速的音频。旧录音没有该值时按 100% 播放。个人倍速仅在浏览器保存。
+
+单旁白使用 `assets.payload_json.narration` 保存音色和按页 ID 索引的 `clips`。片段保存 `storageKey`、合成语速和已知的 `durationMs`，音频走现有资源存储和引用检查。制作期间 `job.speech` 记录已确认的声音、待做页及逐页费用上限，`job.taskId` 指向当前音频任务。已完成片段和下一步一起保存，切换音色在第一条新音频成功时生效。改字或改为无字页会移除对应片段。发布时只有完整的旁白才写入 `asset_versions.definition_json.narration`，历史版本保留资源引用。无需迁移或回填。回退前应完成正在执行的任务并停写备份，旧版不认识旁白任务，编辑可能丢失书稿里的旁白。
+
+主迁移 v136 为 `assets` 增加 `character_asset_id`。主体使用个人 `entity/character` 资产，`picture_book_role` 为内部绘本设定，部分唯一索引 `idx_book_character_identity` 保证每个主体最多一份设定。设定不重复计素材件数，内容仍计字节。设定和版本沿用原资产 ID，当前 `characterLink` 固定基础版本。已有明确关联沿用原主体，否则逐条建立基础档案及其形象与声音引用，同名不合并。书稿仅替换选角 ID，旧版本、阅读进度和作品快照保留。移出后设定标记 archived，内部资产状态为 draft，不进入素材回收站，仍保护主体和历史资源。
+
+升级时停写备份，执行 `migrate-schema up` 和 `migrate-schema verify`。角色归属、版本或唯一性校验失败会回滚事务。升级后旧客户端无法识别新的选角 ID。回退须同时恢复迁移前备份和对应应用，另行处理升级后的新写入。
+
+续画与批量检查在 `assets.payload_json` 的 `job.batch` 中保存本轮开始时间、最近成功时间和已完成张数。续作重新计时，批次结束随 `job` 清除。接口按读取时间计算剩余秒数，不写入成书版本、阅读进度或积分记录。无需数据库迁移。
+
+另存为新书会创建新资产和独立页标识，复制图文时仅共享本人已有的图片资源，不复制账单、书架选择、阅读进度或版本。书稿页面的 `wordless` 也存入阅读清单。插画核对标记 `checkImage`、适龄限制 `safetyHold`、上一张画的限制 `previousUnsafe` 和成书的 `publishedHold` 仅保存在 `payload_json`，无需结构迁移。回退旧代码前应停写并备份，这些限制在旧版本中不会生效。
+
+角色库复用个人资产和版本表，`kind=picture_book_role`。角色设定、来源、待采用建议和任务状态存在 `assets.payload_json` 中。每次确认变更写入独立的 `asset_versions.definition_json`。书稿的 `idea.characters` 保存选中角色的标识与版本，`profiles` 保存对应设定和图片资源键。角色库与书稿都受归属、资源引用和存储配额校验，通用客户端素材替换时保留这两类服务端资产。无需新增迁移。若需回退到未支持角色库的应用，须先停写并备份，避免旧代码全量同步时删除角色。
+
+复用 `assets` 和 `asset_versions`。每本书一条 `kind=picture_book` 的个人资产。草稿、任务关联、当前页和待采用的插画写在 `payload_json`，制作中用 `review` 标识。每次成书在事务内新增版本，`definition_json` 仅存阅读清单，`primary_version_id` 指向当前成书。所有内页使用 `storageKey`，重画前一张用 `previousStorageKey`，删除时一并核对历史版本引用。
+
+主迁移 v135 为 `assets` 增加可空文本列 `reading_progress_json`，仅个人绘本写入阅读版本、稳定页标识、页码、完成标记和时间。更新时匹配归属、资产类型和当前成书版本，保留原有书稿修订号和资产修改时间。旧数据无需回填。升级前停写备份，执行 `migrate-schema up` 和 `migrate-schema verify`。旧版不识别 v135 记录，回退需恢复升级前备份。
+
+亲子书架标记 `family`、系列来源 `idea.series` 和主角快照 `lead` 位于 `payload_json`。快照引用原书已确认插画的 `storageKey`，参与资源引用检查。归档或更新版本后清除选书标记。设备朗读不产生音频资源。
+
+角色外形、逐页出场名单、道具归属与可见状态、候选句、文字提示和分级检查结果只写入书稿。付费检查任务按页保存费用上限和当前任务标识。单页修复将新图、上一张图和下一步复查状态同时提交，复查中断后保留新图。阅读清单不包含这些字段。旧版应用不识别修复步骤，切换版本前须等制作任务结束。
+
+收藏和归档分别保存在个人资产 `payload_json` 的 `favorite` 和 `archived`，缺省为未收藏、未归档。整理操作推进书稿修订号，保留 `dirty` 状态和现有成书版本。归档不删除资源，不改变阅读清单，无需迁移。
+
+绘本由服务端维护。通用素材批量替换会保留绘本。已有绘本数据后回退应用须先停写、备份并确认目标版本的素材同步行为，不能直接让旧版执行全量替换。
+
 ## 用户外观
 
 主迁移 v134 创建 `user_appearances`，以用户 ID 为主键。首次保存时写入一行，已有账号在此之前沿用站点背景。日间和夜间各存一个背景选择。日夜媒体及助手资源通过三个索引列参与资源引用查询和清理事务复查。助手选择和动画状态映射保存在同一行。媒体仍由资源表与既有存储后端管理，SQLite 到 PostgreSQL 的复制清单包含此外观表。
@@ -672,7 +702,7 @@ Schema 45 新增 `upload_reservations`：`id`、`user_id`、`size`、`day`、`ex
 
 `auth_sessions.reauthenticated_at` 记录当前会话的 Linux.do 重新核验时间，有效 5 分钟；`o_auth_states.reauth_user_id/reauth_session_id` 绑定发起重新核验的账号及会话。重新核验只允许原绑定的第三方身份，不创建账号或新登录会话。`auth_verifications.session_id/credential_hash` 将 `profile_email` 用途的验证码绑定到当前用户、当前会话和密码状态。密码、邮箱修改及旧会话撤销在同一事务提交；登录会话签发同时检查账号凭据，阻止并发旧密码登录在撤销之后再创建会话。升级执行 `migrate-schema up` / `verify`，禁止手工修改既有迁移记录。
 
-当前结构版本为 134。版本 134 增加个人外观表，133 补齐历史平台资源对象，132 增加积分来源分桶，131 为上传预留增加类型、跨线资格和 SQLite 账号锁表，129 增加 Yingce Bridge 编排，128 增加本地执行，127 增加短剧集告警，126 增加数据库备份任务，125 增加支付对账账单导入，124 增加任务资源引用，123 增加画布传输，122 引入资源物理对象，121 增加发现画布，120 增加短剧批处理。升级影响与回退约束见本页对应节。
+当前结构版本为 136。版本 136 统一角色身份。版本 135 增加个人绘本阅读进度，134 增加个人外观表，133 补齐历史平台资源对象，132 增加积分来源分桶，131 为上传预留增加类型、跨线资格和 SQLite 账号锁表，129 增加 Yingce Bridge 编排，128 增加本地执行，127 增加短剧集告警，126 增加数据库备份任务，125 增加支付对账账单导入，124 增加任务资源引用，123 增加画布传输，122 引入资源物理对象，121 增加发现画布，120 增加短剧批处理。升级影响与回退约束见本页对应节。
 
 版本 98 的视频请求生成快照、版本 97 的渠道网站与独立 Key、版本 96 的画布统一文本节点、版本 95 的方舟可信素材绑定唯一索引与版本 94 的短剧独立风格与跨作品素材见本页对应节；版本 87 的灵感上新、版本 86 的方舟素材组与版本 85 的站点姿势库见本页首节；版本 77 的记忆文件列补齐、版本 76 的 Agent 记忆文件与技能自动发现、版本 75 的用户分组与多币种计价、版本 74 的剧情段参考图指定、版本 73 的短剧单集素材类型与版本 72 的推广中心表见本页首节；版本 61–67 的短剧自动制作表与版本 70 的作品补传表见本页首节；版本 59 `channel_model_protocol_length` 将 `channel_models.protocol` 从 `varchar(32)` 扩为 `varchar(64)`，保留既有记录并允许存储 33 字符的 MediaKit 协议 ID。版本 58 的记忆提案与恢复结构见本页首节。版本 56 `sql_perf_indexes` 为 `api_call_logs` 与 `tasks` 增加 `created_at_epoch`（Unix 秒），回填既有 `created_at` 并分别创建 `idx_api_logs_created_epoch`、`idx_tasks_created_epoch`，SQLite 时间范围查询使用裸列以命中索引；新记录通过 `BeforeCreate` 从 `created_at` 派生该值。另增加 `api_call_logs(request_kind, status, created_at)` 与 `credit_ledger_entries(user_id, type)` 复合索引。版本 55 `provider_catalog_source` 为 `model_channels` 增加 `catalog_provider_id`（最长 64 字、非空、默认空字符串、带索引），为 `channel_models` 增加 `catalog_model_key`（最长 120 字、非空、默认空字符串），记录一键接入的目录服务商与推荐模型，仅用于来源展示和“已接入”计数，不参与路由、启停或计费。版本 53 新增独立登录日志表 `login_logs`，详见本页“用户登录日志”。版本 50 新增 `canvas_mutation_receipts`，按 `(user_id, canvas_id, mutation_id)` 唯一记录画布 operations 请求摘要、确定性结果和提交 revision，供响应丢失后的幂等重放使用；receipt 与画布内容、revision 在同一事务提交。版本 49 `banner_sort_order` 为 `banner_announcements` 增加可配置的 `sort_order` 展示顺序；版本 48 `channel_proxy_url` 为 `model_channels` 增加渠道级出站代理地址 `proxy_url`，支持 `socks5://`、`http://`、`https://`；留空时沿用全局代理。代理地址只返回管理员视图，普通用户目录不暴露渠道代理或其中的认证信息。版本 42 `cloud_agent_pi_sessions` 新增 `cloud_agent_pi_sessions` 表，按运行 ID 保存 Pi 原生 JSONL 会话快照、用户 ID、乐观并发 revision 和更新时间；会话正文由 Agent runtime 管理，Go 只将其作为不透明快照读写，不替代有界控制检查点、事件日志或任务记录。版本 41 `resource_thumbnail` 为 `resources` 增加缩略图元数据。版本 40 `builtin_skill_tombstones` 新增内置技能删除记录，管理员删除平台技能后，后续启动同步不会重新创建该技能；版本 39 `skill_library_categories` 新增 `skill_library_categories` 表，并为 `user_skill_states` 增加 `library_category_id`，保存个人技能库分类及每个用户对技能的归类；分类不改变 `skills.tag` 的技能广场共享分类。版本 38 `prefixed_id_sequence_reconcile` 创建（若缺失）并校准 `id_sequences`：`CHANNEL`、`MODEL`、`PTIER`、`ATTEMPT`、`LMODEL`、`REVISION`、`ROUTE` 按对应业务表的最大有效 ID 前移，包含软删除记录，不回退已有序列、不重写业务 ID。分配新 ID 时再次校准并检查冲突；SQLite → PostgreSQL 迁移完成后也校准序列。 `cloud_agent_gemini_cache` 创建 `cloud_agent_gemini_caches`，保存用户范围内的官方 Gemini 缓存元数据；版本 37 `cloud_agent_gemini_cache_identity` 将缓存标识约束修正为 `(user_id, cache_key)`，移除旧的全局 cache_key 唯一索引。版本 35 `auth_notifications` 为认证通知与组合验证补齐 `auth_verifications`、`notification_quotas`、`sms_channels`、`sms_records` 四张表，并为 `users` 增加 `phone`、`email_verified_at`、`phone_verified_at`，为 `email_verification_codes` 增加 `attempts`；同时创建非空手机号唯一索引。版本 34 `task_media_recovery` 为 `tasks` 增加 `media_recovery_json`（text）和 `media_stage`（最长 24 字）。版本 33 `oauth_state_accepted_terms` 为 `o_auth_states` 增加非空布尔列 `accepted_terms`，默认 `false`，不替历史流程补造同意记录。
 

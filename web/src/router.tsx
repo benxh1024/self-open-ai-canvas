@@ -64,6 +64,7 @@ const AdminFeedbacksPage = lazyAdminPage(() => import("@/pages/admin/feedbacks/f
 const UsersPage = lazyAdminPage(() => import("@/pages/admin/users/users-page"));
 const UserGroupsPage = lazyAdminPage(() => import("@/pages/admin/user-groups/user-groups-page"));
 const AssetsPage = workspaceRoutePages.assets;
+const PictureBooksPage = lazy(() => import("@/pages/picture-books"));
 const LoginPage = preloadableLazy(() => import("@/pages/auth/login"));
 const RegisterPage = preloadableLazy(() => import("@/pages/auth/register"));
 const ForgotPasswordPage = preloadableLazy(() => import("@/pages/auth/forgot-password"));
@@ -244,6 +245,21 @@ const routes: RouteObject[] = [
                 ),
             },
             { path: "/assets", element: <RequireAuth>{deferred(<AssetsPage />)}</RequireAuth> },
+            {
+                path: "/picture-books",
+                element: (
+                    <RequireAuth>
+                        <Outlet />
+                    </RequireAuth>
+                ),
+                children: [
+                    { index: true, element: deferred(<PictureBooksPage />) },
+                    { path: "roles", element: deferred(<PictureBooksPage roles />) },
+                    { path: "shelf", element: deferred(<PictureBooksPage shelf />) },
+                    { path: ":id", element: deferred(<PictureBooksPage />) },
+                    { path: ":id/read", element: deferred(<PictureBooksPage read />) },
+                ],
+            },
             {
                 path: "/teams",
                 element: (

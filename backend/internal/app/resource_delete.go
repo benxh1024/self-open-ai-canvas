@@ -35,6 +35,14 @@ func (s *Service) deleteUserAssetsWithResources(userID string, ids []string, pur
 	if len(assetRecords) != len(assetIDs) {
 		return NotFound("素材不存在或无权删除")
 	}
+	for _, asset := range assetRecords {
+		if asset.Kind == model.PictureBookRoleKind {
+			return BadAuthRequest("绘本设定包含历史版本，请在「我的角色」中移出")
+		}
+		if model.IsPictureBookAsset(asset.Kind) && asset.Status == model.AssetVersionStatusReview {
+			return BadAuthRequest("绘本正在制作，请等任务结束后再删除")
+		}
+	}
 	// 删除语义（遵循 AGENTS.md 第 4 节素材删除规则）：
 	//   - 无论普通删除、回收站（archived）直删还是 purge=true 彻底删除，都先检查项目、画布、
 	//     任务和其他业务引用；有引用则保留素材并返回引用来源，无引用才清理素材记录。

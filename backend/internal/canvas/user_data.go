@@ -71,6 +71,9 @@ func (s *Service) UserAssetSummaries(userID string) ([]UserDataSummary, error) {
 	}
 	result := make([]UserDataSummary, 0, len(assets))
 	for _, asset := range assets {
+		if model.IsPictureBookAsset(asset.Kind) {
+			continue
+		}
 		result = append(result, UserDataSummary{ID: asset.ID, FolderID: asset.FolderID, Kind: asset.Kind, Category: string(asset.Category), Status: string(asset.Status), Title: asset.Title, CreatedAt: asset.CreatedAt, UpdatedAt: asset.UpdatedAt})
 	}
 	return result, nil
@@ -83,6 +86,9 @@ func (s *Service) UserAsset(userID string, id string) (json.RawMessage, error) {
 			return nil, kernel.WrapAppError(404, "素材不存在", err)
 		}
 		return nil, err
+	}
+	if model.IsPictureBookAsset(asset.Kind) {
+		return nil, kernel.BadAuthRequest("请在绘本书架打开这本书")
 	}
 	return ClientAssetPayload(*asset), nil
 }
@@ -107,6 +113,18 @@ func (s *Service) UpsertAssetAs(userID string, raw json.RawMessage, actorID stri
 			}
 		}
 		existing, existingErr := s.repo.AssetForUser(userID, asset.ID)
+		if existing != nil && model.IsPictureBookAsset(existing.Kind) {
+			return kernel.BadAuthRequest("请在绘本工作台修改这本书")
+		}
+		if existing != nil && existing.Kind == "entity" && existing.Category == model.AssetCategoryCharacter && (asset.Kind != existing.Kind || asset.Category != existing.Category) {
+			refs, err := s.repo.LinkedBookRoles(userID, existing.ID)
+			if err != nil {
+				return err
+			}
+			if len(refs) > 0 {
+				return kernel.BadAuthRequest("该角色有绘本设定，不能更改角色分类")
+			}
+		}
 		if existingErr != nil && !errors.Is(existingErr, gorm.ErrRecordNotFound) {
 			return existingErr
 		}
@@ -166,6 +184,9 @@ func (s *Service) UserAssets(userID string) ([]json.RawMessage, error) {
 	}
 	result := make([]json.RawMessage, 0, len(assets))
 	for _, asset := range assets {
+		if model.IsPictureBookAsset(asset.Kind) {
+			continue
+		}
 		if payload := ClientAssetPayload(asset); len(payload) > 0 {
 			result = append(result, payload)
 		}
@@ -188,7 +209,28 @@ func (s *Service) ReplaceUserAssets(userID string, req AssetsSyncRequest) ([]jso
 		if err := s.ValidateAssetReplacementCanvasReferences(userID, assets); err != nil {
 			return err
 		}
-		if err := s.host.StructuredReplacementQuota(userID, "asset", len(assets), totalBytes); err != nil {
+		books, err := s.repo.PictureBookAssets(userID, model.PictureBookKind, model.PictureBookRoleKind)
+		if err != nil {
+			return err
+		}
+		characters := make(map[string]bool)
+		for _, a := range assets {
+			if a.Kind == "entity" && a.Category == model.AssetCategoryCharacter {
+				characters[a.ID] = true
+			}
+		}
+		bookCount := 0
+		for _, book := range books {
+			if book.Kind == model.PictureBookRoleKind {
+				if !characters[book.CharacterAssetID] {
+					return kernel.BadAuthRequest("绘本设定「" + book.Title + "」仍在使用该角色，不能移除")
+				}
+			} else {
+				bookCount++
+			}
+			totalBytes += int64(len(book.PayloadJSON))
+		}
+		if err := s.host.StructuredReplacementQuota(userID, "asset", len(assets)+bookCount, totalBytes); err != nil {
 			return err
 		}
 		if err := s.repo.ReplaceAssets(userID, assets); err != nil {
@@ -601,6 +643,9 @@ func AssetFromJSON(userID string, raw json.RawMessage) (model.Asset, error) {
 	}
 	if err := validateUserAssetDocument(raw); err != nil {
 		return model.Asset{}, err
+	}
+	if model.IsPictureBookAsset(strings.TrimSpace(payload.Kind)) {
+		return model.Asset{}, kernel.BadAuthRequest("请通过绘本工作台保存绘本和角色")
 	}
 	category := model.NormalizeAssetCategory(model.AssetCategory(payload.Category), payload.Kind)
 	status := model.AssetVersionStatus(strings.TrimSpace(payload.Status))

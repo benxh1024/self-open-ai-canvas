@@ -1,0 +1,339 @@
+import { useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { useQuery } from "@tanstack/react-query";
+import { Button, Select } from "antd";
+import { AudioLines, ChevronDown, ChevronUp } from "lucide-react";
+import { listBookNarrators, type BookDialogue, type BookDraft, type ReadingStyle } from "@/services/api/picture-books";
+import { ReadingStylePanel } from "./reading-style-panel";
+import { naturalStyle, readingStyles, sameReadingStyle } from "./reading-styles";
+import { defaultPause } from "./speech-audio";
+import { pageLabel } from "./editorial";
+
+import { audioForPage, dialogueFor } from "./dialogue";
+import { Narration, type Audition } from "./narration";
+
+export type SpeechJob = { multi?: boolean } & ({ action: "narratePage"; page: number; line?: number; narratorId: string } | { action: "narrateBook"; narratorId: string });
+
+function SplitLine({ words, disabled, split }: { words: string; disabled: boolean; split: (at: number) => void }) {
+    const chars = Array.from(words);
+    const [at, setAt] = useState<number>();
+    if (chars.length < 2) return null;
+    if (at === undefined)
+        return (
+            <Button size="small" type="text" disabled={disabled} onClick={() => setAt(Math.floor(chars.length / 2))}>
+                拆分
+            </Button>
+        );
+    const first = chars.slice(0, at).join("");
+    const second = chars.slice(at).join("");
+    return (
+        <div className="pb-split-line">
+            <p>
+                {first}
+                <strong> ｜ </strong>
+                {second}
+            </p>
+            <input type="range" aria-label="分段位置" min={1} max={chars.length - 1} value={at} disabled={disabled} onChange={(e) => setAt(Number(e.currentTarget.value))} />
+            <div className="pb-options">
+                <Button
+                    size="small"
+                    disabled={disabled || !first.trim() || !second.trim()}
+                    onClick={() => {
+                        split(at);
+                        setAt(undefined);
+                    }}
+                >
+                    从这里分开
+                </Button>
+                <Button size="small" onClick={() => setAt(undefined)}>
+                    取消
+                </Button>
+            </div>
+        </div>
+    );
+}
+
+export function SpeechStudio({ book, user, disabled, quote, save, saveStyle }: { saveStyle: (style: ReadingStyle) => void; book: BookDraft; user: string; disabled: boolean; quote: (job: SpeechJob) => void; save: (script: BookDialogue) => void }) {
+    const track = book.narration;
+    const savedStyle = book.readingStyle ?? naturalStyle;
+    const [style, setStyle] = useState<ReadingStyle>();
+    const readingStyle = style ?? savedStyle;
+    const audition = useRef<Audition>(null);
+    const [open, setOpen] = useState(false);
+    const [selection, select] = useState<string>();
+    const [chosen, choose] = useState<number>();
+    const [mode, setMode] = useState<boolean>();
+    const [draft, edit] = useState<{ revision: number; script: BookDialogue }>();
+    const multi = mode ?? (track ? !!track.parts : !!book.dialogue);
+    const voices = useQuery({ queryKey: ["picture-books", user, "narrators"], queryFn: ({ signal }) => listBookNarrators(signal), enabled: open, retry: false });
+    const catalog = voices.data ?? [];
+    const options = catalog.map((v) => ({ value: v.id, label: v.name + " · " + v.model }));
+    const pages = book.pages.flatMap((p, i) => (p.wordless ? [] : [i]));
+    const completed = pages.filter((i) => audioForPage(track, book.pages[i].id));
+    const partial = pages.filter((i) => !completed.includes(i) && track?.parts?.[book.pages[i].id]?.some((p) => p.storageKey));
+    const page = chosen !== undefined && pages.includes(chosen) ? chosen : (partial.find((i) => i > 0) ?? completed.find((i) => i > 0) ?? pages.find((i) => i > 0) ?? 0);
+    const title = page === 0 ? book.title : book.pages[page].text;
+    const clip = audioForPage(track, book.pages[page].id);
+    const script = draft?.revision === book.revision ? draft.script : dialogueFor(book, catalog);
+    const names = ["旁白", ...(book.roles ?? []).map((r) => r.name)];
+    const speakerOptions = names.map((label, value) => ({ value, label }));
+    const lines = script.pages[page] ?? [];
+    const text = Array.from(title);
+    const pending = pages.filter((i) => script.pages[i]?.some((l) => l.speaker < 0));
+    const missing = script.voices.some((id, i) => !catalog.some((v) => v.id === id) && (id !== "" || script.pages.some((ls) => ls?.some((l) => l.speaker === i))));
+    const changed = multi && (draft?.revision === book.revision || !book.dialogue || pages.some((i) => !book.dialogue?.pages[i]?.length));
+    const voice = multi ? catalog.find((v) => v.id === script.voices[0]) : (catalog.find((v) => v.id === (selection ?? track?.narrator.id)) ?? catalog[0]);
+    const same = !!track && multi === !!track.parts && voice?.id === track.narrator.id;
+    const savedLines = book.dialogue?.pages[page];
+    const parts = track?.parts?.[book.pages[page].id];
+    const matches =
+        multi && same && !!savedLines && lines.length === savedLines.length && lines.every((line, i) => line.end === savedLines[i].end && line.speaker === savedLines[i].speaker && script.voices[line.speaker] === book.dialogue?.voices[line.speaker]);
+    const remaining = pages.length - completed.length;
+    const pendingStyle = !sameReadingStyle(readingStyle, savedStyle);
+    const speakers = multi ? names : names.slice(0, 1);
+    const previews = speakers.map((_, speaker) => {
+        if (!same || changed || !track) return;
+        // 优先试听当前页，未出场的角色跳到有录音的第一句。
+        for (const i of [page, ...pages.filter((i) => i !== page)]) {
+            const id = book.pages[i].id;
+            const index = multi ? script.pages[i]?.findIndex((line, j) => line.speaker === speaker && track.parts?.[id]?.[j]?.storageKey) : 0;
+            if (index === undefined || index < 0) continue;
+            const recording = multi ? track.parts?.[id]?.[index] : track.clips[id];
+            if (recording?.storageKey)
+                return () => {
+                    if (page !== i) flushSync(() => choose(i));
+                    audition.current?.playLine(recording, index);
+                };
+        }
+    });
+    function assign(next: BookDialogue) {
+        edit({ revision: book.revision, script: next });
+    }
+    function replaceLines(next: typeof lines) {
+        assign({ ...script, pages: script.pages.map((ls, i) => (i === page ? next : ls)) });
+    }
+    return (
+        <section className="pb-speech" aria-label="AI 旁白与分角色配音">
+            <button className="pb-speech-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+                <AudioLines size={20} />
+                <strong>AI 旁白与分角色配音</strong>
+                <small>
+                    {readingStyles[readingStyle.preset].name} · {track ? (track.parts ? "分角色" : track.narrator.name) + " · " + completed.length + " / " + pages.length + " 页" : "先听一页，再决定是否制作整本"}
+                </small>
+                {open ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
+            </button>
+            {track && remaining > 0 && <small>还差 {remaining} 页。未配齐时发布，阅读器会使用设备朗读。</small>}
+            {track && !remaining && book.dirty && <small>配音已齐。请先试读书稿，再保存到书架。</small>}
+            {open && (
+                <div className="pb-speech-body">
+                    <div className="pb-options" role="group" aria-label="朗读方式">
+                        {[false, true].map((m) => (
+                            <Button key={String(m)} disabled={disabled} aria-pressed={m === multi} onClick={() => setMode(m)}>
+                                {m ? "分角色配音" : "单旁白"}
+                            </Button>
+                        ))}
+                    </div>
+                    <ReadingStylePanel speakers={speakers} previews={previews} value={readingStyle} saved={savedStyle} disabled={disabled} pendingDialogue={draft?.revision === book.revision} change={setStyle} save={saveStyle} />
+                    {voices.error ? (
+                        <p role="alert">
+                            {voices.error.message} <Button onClick={() => void voices.refetch()}>重新加载</Button>
+                        </p>
+                    ) : voices.isPending ? (
+                        <small>正在读取可用声音…</small>
+                    ) : !catalog.length ? (
+                        <p>暂无可用的旁白音色。请在模型管理中启用语音合成模型并配置价格。仍可使用设备朗读。</p>
+                    ) : null}
+                    {multi && catalog.length > 0 && (
+                        <>
+                            <div className="pb-voice-cast">
+                                {names.map((name, i) => {
+                                    const found = catalog.find((v) => v.id === script.voices[i]);
+                                    const pref = i ? book.profiles?.find((p) => p.name === name) : undefined;
+                                    return (
+                                        <label key={i}>
+                                            <strong>{i === 0 ? "旁白 · 全书讲述" : name}</strong>
+                                            <Select
+                                                aria-label={name + "的配音"}
+                                                value={found?.id}
+                                                allowClear={i > 0}
+                                                placeholder="选择音色"
+                                                disabled={disabled}
+                                                options={options}
+                                                onChange={(value) => assign({ ...script, voices: script.voices.map((v, j) => (j === i ? (value ?? "") : v)) })}
+                                            />
+                                            {!found && (script.voices[i] || pref?.voiceProfileId) && <small>原声音不可用，请重新选择。</small>}
+                                        </label>
+                                    );
+                                })}
+                            </div>
+                            <small>旁白读书名、场景和动作，角色读对白。建议给旁白选一种稳定、与角色不同的声音。换旁白只清除书稿中的旁白录音，已配好的角色对白保留。</small>
+                            {script.voices[0] && script.voices.slice(1).includes(script.voices[0]) && <small role="status">旁白与角色正在使用同一种音色，听起来可能不易区分。</small>}
+                            <small>已按引号和说话提示初分台词，请逐页核对。没有引号的句子也能指定角色。</small>
+                        </>
+                    )}
+                    <div className="pb-options">
+                        {!multi && <Select aria-label="旁白音色" disabled={disabled || !catalog.length} loading={voices.isFetching} value={voice?.id} placeholder="选择旁白音色" onChange={select} options={options} />}
+                        <Select
+                            aria-label="试听页面"
+                            disabled={disabled}
+                            value={page}
+                            onChange={choose}
+                            options={pages.map((i) => ({ value: i, label: pageLabel(i) + (multi && pending.includes(i) ? " · 待指认" : completed.includes(i) ? " · 已配音" : partial.includes(i) ? " · 部分已配音" : "") }))}
+                        />
+                        <Button disabled={disabled || page === pages[0]} onClick={() => choose(pages[pages.indexOf(page) - 1])}>
+                            上一页
+                        </Button>
+                        <Button disabled={disabled || page === pages.at(-1)} onClick={() => choose(pages[pages.indexOf(page) + 1])}>
+                            下一页
+                        </Button>
+                    </div>
+                    {multi && page > 0 && catalog.length > 0 ? (
+                        <div className="pb-dialogue">
+                            {lines.map((line, j) => {
+                                const start = j === 0 ? 0 : lines[j - 1].end;
+                                const words = text.slice(start, line.end).join("");
+                                const part = matches ? parts?.[j] : undefined;
+                                const rowTitle = pageLabel(page) + "第" + (j + 1) + "段";
+                                return (
+                                    <div className="pb-utterance" key={j}>
+                                        <Select
+                                            aria-label={pageLabel(page) + "第" + (j + 1) + "段说话人"}
+                                            status={line.speaker < 0 ? "warning" : undefined}
+                                            disabled={disabled}
+                                            placeholder="谁在说话？"
+                                            value={line.speaker < 0 ? undefined : line.speaker}
+                                            options={speakerOptions}
+                                            onChange={(speaker) => replaceLines(lines.map((l, k) => (k === j ? { ...l, speaker } : l)))}
+                                        />
+                                        <blockquote>{words}</blockquote>
+                                        <div className="pb-options pb-line-audio">
+                                            {j > 0 && (
+                                                <label>
+                                                    段前停顿
+                                                    <Select
+                                                        size="small"
+                                                        aria-label={rowTitle + "段前停顿"}
+                                                        disabled={disabled}
+                                                        value={line.pauseMs ?? 0}
+                                                        options={[{ value: 0, label: "自动 · " + defaultPause(lines, j, title, readingStyle) / 1000 + " 秒" }, ...[200, 400, 600, 1000, 1500, 2000].map((ms) => ({ value: ms, label: ms / 1000 + " 秒" }))]}
+                                                        onChange={(value) => replaceLines(lines.map((l, k) => (k === j ? { ...l, pauseMs: value || undefined } : l)))}
+                                                    />
+                                                </label>
+                                            )}
+                                            {part?.storageKey && (
+                                                <Button size="small" aria-label={rowTitle + "试听本句"} onClick={() => audition.current?.playLine(part, j)}>
+                                                    试听本句
+                                                </Button>
+                                            )}
+                                            {!changed && !missing && voice && (!track || same) && (
+                                                <Button
+                                                    size="small"
+                                                    disabled={disabled || pendingStyle}
+                                                    aria-label={rowTitle + (part?.storageKey ? "重做本句报价" : "制作本句报价")}
+                                                    onClick={() => quote({ action: "narratePage", page, narratorId: voice.id, multi: true, line: j })}
+                                                >
+                                                    {part?.storageKey ? "重做本句报价" : "制作本句报价"}
+                                                </Button>
+                                            )}
+                                            {part?.durationMs ? (
+                                                <small>
+                                                    原音 {(part.durationMs / 1000).toFixed(1)} 秒 · 合成 {part.synthesisRate ?? 100}%
+                                                </small>
+                                            ) : null}
+                                        </div>
+                                        <div className="pb-options">
+                                            {lines.length < 24 && (
+                                                <SplitLine
+                                                    key={page + ":" + start + ":" + words}
+                                                    disabled={disabled}
+                                                    words={words}
+                                                    split={(at) => replaceLines([...lines.slice(0, j), { ...line, end: start + at }, { end: line.end, speaker: -1 }, ...lines.slice(j + 1)])}
+                                                />
+                                            )}
+                                            {j > 0 && (
+                                                <Button type="text" size="small" disabled={disabled} onClick={() => replaceLines([...lines.slice(0, j - 1), { ...lines[j - 1], end: line.end }, ...lines.slice(j + 1)])}>
+                                                    并入上段
+                                                </Button>
+                                            )}
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                            <small>每段单独合成。调停顿后可直接试听，保存分工不扣费。改动分段或音色后，请先保存再制作。</small>
+                        </div>
+                    ) : (
+                        <blockquote>{title}</blockquote>
+                    )}
+                    {track && (clip || parts?.some((p) => p.storageKey)) && (
+                        <>
+                            <small>
+                                已保存 · {pageLabel(page)}
+                                {!clip && " · 本页尚未配齐"} · 播放时自动平衡音量、缩短静音，保留原始录音。
+                            </small>
+                            <Narration
+                                ref={audition}
+                                readingStyle={readingStyle}
+                                key={book.revision + ":" + page}
+                                preview
+                                multi={!!track.parts}
+                                page={page}
+                                clips={clip}
+                                lines={matches ? lines : (savedLines ?? undefined)}
+                                text={title}
+                                voiceName={track.narrator.name}
+                                next={() => {}}
+                            />
+                        </>
+                    )}
+                    {catalog.length > 0 &&
+                        (changed || (multi && missing) ? (
+                            <>
+                                {pending.length > 0 && (
+                                    <div className="pb-options">
+                                        <span>还有 {pending.length} 页需要指认说话人</span>
+                                        <Button onClick={() => choose(pending[0])}>前往{pageLabel(pending[0])}</Button>
+                                    </div>
+                                )}
+                                {missing && <small role="alert">请为所有出声的角色选择可用音色。</small>}
+                                <div className="pb-options">
+                                    <Button disabled={disabled || !!pending.length || missing} type="primary" onClick={() => save(script)}>
+                                        保存配音分工
+                                    </Button>
+                                    {draft?.revision === book.revision && (
+                                        <Button disabled={disabled} onClick={() => edit(undefined)}>
+                                            撤销更改
+                                        </Button>
+                                    )}
+                                </div>
+                                <small>免费保存。分工修改后请先保存再离开。{track?.parts ? "保存会清除书稿中受影响的音频，书架版本不变。" : "保存后可以查询试听费用。"}</small>
+                            </>
+                        ) : (
+                            voice && (
+                                <>
+                                    <div className="pb-options">
+                                        <Button disabled={disabled || pendingStyle} onClick={() => quote({ action: "narratePage", page, narratorId: voice.id, multi })}>
+                                            {clip && same ? "重做本页报价" : "本页试听报价"}
+                                        </Button>
+                                        {same && completed.length > 0 && remaining > 0 && (
+                                            <Button type="primary" disabled={disabled || pendingStyle} onClick={() => quote({ action: "narrateBook", narratorId: voice.id, multi })}>
+                                                制作剩余 {remaining} 页
+                                            </Button>
+                                        )}
+                                    </div>
+                                    <small>
+                                        {pendingStyle
+                                            ? "请先保存或撤销朗读风格，再查询配音报价。"
+                                            : track && !same
+                                              ? "更换模式或旁白音色后，首次生成成功将替换书稿中的整套配音。已发布版本不变。"
+                                              : multi
+                                                ? "分工已保存。按台词段报价，未完成页只补缺少的片段。重听不扣积分。"
+                                                : "封面读书名，无字页不配音。试听生成需确认费用，整书制作复用已完成的页面，重听不扣积分。"}
+                                    </small>
+                                </>
+                            )
+                        ))}
+                </div>
+            )}
+        </section>
+    );
+}

@@ -18,6 +18,7 @@ import (
 )
 
 func RegisterUserDataRoutes(r *gin.RouterGroup, svc *service.Service) {
+	registerPictureBookRoutes(r, svc)
 	registerCanvasTransferRoutes(r, svc)
 	registerWorkspaceAssetBatchRoutes(r, svc)
 	registerWorkspaceContentRoutes(r, svc)
@@ -359,7 +360,7 @@ func registerWorkspaceContentRoutes(r *gin.RouterGroup, svc *service.Service) {
 				folderID = &value
 			}
 			assets, pageErr := svc.UserAssetsPage(ownerKey, page, pageSize, service.UserAssetPageFilter{
-				Kind: c.Query("kind"), Category: c.Query("category"), FolderID: folderID,
+				BookCharacters: c.Query("bookCharacters") == "1", Kind: c.Query("kind"), Category: c.Query("category"), FolderID: folderID,
 				Uncategorized: c.Query("uncategorized") == "1", Status: c.Query("status"), Query: c.Query("q"),
 			})
 			if pageErr != nil {
@@ -654,7 +655,7 @@ func registerWorkspaceContentRoutes(r *gin.RouterGroup, svc *service.Service) {
 }
 
 func hasUserAssetPageFilters(c *gin.Context) bool {
-	for _, key := range []string{"pageSize", "kind", "category", "folderId", "uncategorized", "status", "q"} {
+	for _, key := range []string{"pageSize", "bookCharacters", "kind", "category", "folderId", "uncategorized", "status", "q"} {
 		if _, present := c.GetQuery(key); present {
 			return true
 		}

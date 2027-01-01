@@ -655,6 +655,10 @@ func manifestOpMultiply(operator string, operand any, env map[string]any) (any, 
 	for _, value := range values {
 		result *= manifestFloat(value)
 	}
+	// 例如将 1.15 倍语速转为整数百分比时，乘积可能与 115 仅差一个浮点间距。
+	if integer := math.Round(result); integer != 0 && math.Nextafter(result, integer) == integer {
+		result = integer
+	}
 	return normalizeManifestNumber(result), nil
 }
 

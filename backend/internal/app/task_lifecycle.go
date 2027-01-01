@@ -42,6 +42,9 @@ func (w *taskLifecycleCoordinator) retryTask(userID string, id string) (*model.T
 	if task.Type == voiceTaskType {
 		return nil, BadAuthRequest("音色创建不可直接重试，请先在音色库核对结果")
 	}
+	if task.WorkbenchKind == model.PictureBookKind {
+		return nil, BadAuthRequest("请回到绘本工作台确认费用并继续制作")
+	}
 	if task.MediaRecoveryJSON != "" {
 		return nil, BadAuthRequest("作品已生成，请使用重试保存，不要重复生成")
 	}

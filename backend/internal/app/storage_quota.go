@@ -239,8 +239,12 @@ func (s *Service) saveTaskCompletionWithinStorageQuota(task *model.Task, resultJ
 	completed.ResultJSON = string(resultJSON)
 	completed.InputJSON = publicInputJSON
 	completed.CompletedAt = ptr(time.Now())
+	// 绘本插画只作为页内资源保存，成书后由书架展示整本书。
+	if task.WorkbenchKind == model.PictureBookKind && task.MediaRecoveryJSON != "" {
+		completed.MediaStage = "completed"
+	}
 	visualImage := strings.Contains(task.InputJSON, "project_asset_image")
-	if register == nil && (task.MediaRecoveryJSON != "" || visualImage) {
+	if register == nil && task.WorkbenchKind != model.PictureBookKind && (task.MediaRecoveryJSON != "" || visualImage) {
 		completed.MediaStage = "completed"
 		register = func(repo *repository.Repository) error {
 			writer := &Service{repo: repo, dataDir: s.dataDir}

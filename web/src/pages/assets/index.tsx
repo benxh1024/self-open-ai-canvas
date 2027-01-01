@@ -1,4 +1,5 @@
 import { workspacePath, workspaceTeamId } from "@/lib/workspace-routes";
+import { listRoles } from "@/services/api/picture-books";
 import { uploadImage } from "@/services/image-storage";
 import { assetStorageUsageQueryKey, AssetStorageUsage } from "./asset-storage-usage";
 import { readFileAsDataUrl, readImageMeta, formatBytes } from "@/lib/image-utils";
@@ -154,6 +155,7 @@ export default function AssetsPage() {
     const [viewMode, setViewMode] = useState<"library" | "trash">("library");
     const [keyword, setKeyword] = useState("");
     const [kindFilter, setKindFilter] = useState<AssetKind | "all">("all");
+    const [bookCharacters, setBookCharacters] = useState(false);
     const [categoryFilter, setCategoryFilter] = useState<AssetCategory | "all">("all");
     const [folderFilter, setFolderFilter] = useState<AssetFolderFilter>("all");
     const [filtersExpanded, setFiltersExpanded] = useState(false);
@@ -164,6 +166,13 @@ export default function AssetsPage() {
     const [renamingAsset, setRenamingAsset] = useState<LibraryAsset | null>(null);
     const [isAssetOpen, setIsAssetOpen] = useState(false);
     const [previewAsset, setPreviewAsset] = useState<LibraryAsset | null>(null);
+    const bookProfile = useQuery({
+        queryKey: ["picture-books", userId, "roles"],
+        queryFn: ({ signal }) => listRoles(signal),
+        enabled: !!userId && !workspaceTeamId && previewAsset?.kind === "entity" && previewAsset.category === "character",
+        select: (roles) => roles.find((r) => r.id === previewAsset?.id),
+        retry: false,
+    });
     const [deletingAsset, setDeletingAsset] = useState<LibraryAsset | null>(null);
     const [archivingAsset, setArchivingAsset] = useState<LibraryAsset | null>(null);
     const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -205,6 +214,7 @@ export default function AssetsPage() {
     const trashAssets = useMemo(() => allLibraryAssets.filter((asset) => asset.status === "archived"), [allLibraryAssets]);
     const validAssets = viewMode === "trash" ? trashAssets : activeAssets;
     const filteredAssets = useMemo(() => {
+        if (bookCharacters) return [];
         const query = keyword.trim().toLowerCase();
         return validAssets.filter((asset) => {
             if (kindFilter !== "all" && asset.kind !== kindFilter) return false;
@@ -214,14 +224,15 @@ export default function AssetsPage() {
             if (!query) return true;
             return assetSearchText(asset).includes(query);
         });
-    }, [validAssets, keyword, kindFilter, categoryFilter, folderFilter]);
+    }, [validAssets, keyword, kindFilter, categoryFilter, folderFilter, bookCharacters]);
 
     const assetPageQuery = useQuery({
-        queryKey: [...ASSET_LIBRARY_QUERY_KEY, userId, page, pageSize, viewMode, kindFilter, categoryFilter, folderFilter, debouncedKeyword],
+        queryKey: [...ASSET_LIBRARY_QUERY_KEY, userId, page, pageSize, viewMode, kindFilter, categoryFilter, folderFilter, debouncedKeyword, bookCharacters],
         queryFn: ({ signal }) =>
             loadAssetLibraryPage({
                 page,
                 pageSize,
+                bookCharacters,
                 status: viewMode === "trash" ? "archived" : "active",
                 kind: kindFilter === "all" ? undefined : kindFilter,
                 category: categoryFilter === "all" ? undefined : categoryFilter,
@@ -231,7 +242,7 @@ export default function AssetsPage() {
                 signal,
             }),
         enabled: Boolean(userId),
-        placeholderData: keepPreviousData,
+        placeholderData: bookCharacters ? undefined : keepPreviousData,
     });
 
     const localVisibleAssets = useMemo(() => {
@@ -261,7 +272,7 @@ export default function AssetsPage() {
     const filterSummary = [
         viewMode === "trash" && t("library.picker.recycleBin"),
         kindFilter !== "all" && kindOptions.find((option) => option.value === kindFilter)?.label,
-        categoryFilter !== "all" && categoryOptions.find((option) => option.value === categoryFilter)?.label,
+        bookCharacters ? "绘本角色" : categoryFilter !== "all" && categoryOptions.find((option) => option.value === categoryFilter)?.label,
         folderFilter === "uncategorized" ? t("library.assets.uncategorized") : folders.find((folder) => folder.id === folderFilter)?.name,
     ]
         .filter(Boolean)
@@ -269,6 +280,7 @@ export default function AssetsPage() {
     const resetFilters = () => {
         setKeyword("");
         setKindFilter("all");
+        setBookCharacters(false);
         setCategoryFilter("all");
         setFolderFilter("all");
         setPage(1);
@@ -287,7 +299,7 @@ export default function AssetsPage() {
         setSelectedIds([]);
         setSelecting(false);
         selectionAnchor.current = undefined;
-    }, [userId, viewMode, keyword, kindFilter, categoryFilter, folderFilter]);
+    }, [userId, viewMode, keyword, kindFilter, categoryFilter, folderFilter, bookCharacters]);
 
     const selectAsset = (id: string, selected: boolean, range = false) => {
         if (batchWorking || assetPageQuery.isFetching) return;
@@ -842,6 +854,10 @@ export default function AssetsPage() {
                                     counts={kindCounts}
                                     onChange={(value) => {
                                         setViewMode("library");
+                                        if (bookCharacters) {
+                                            setBookCharacters(false);
+                                            setCategoryFilter("all");
+                                        }
                                         setKindFilter(value as AssetKind | "all");
                                         setPage(1);
                                     }}
@@ -850,14 +866,30 @@ export default function AssetsPage() {
                                     title={t("library.assets.batch.category")}
                                     options={categoryOptions}
                                     icons={assetCategoryIcons}
-                                    value={viewMode === "library" ? categoryFilter : ""}
+                                    value={viewMode === "library" && !bookCharacters ? categoryFilter : ""}
                                     counts={categoryCounts}
                                     onChange={(value) => {
                                         setViewMode("library");
+                                        setBookCharacters(false);
                                         setCategoryFilter(value as AssetCategory | "all");
                                         setPage(1);
                                     }}
                                 />
+                                {!workspaceTeamId && viewMode === "library" && (
+                                    <button
+                                        type="button"
+                                        className={cn("assets-filter-item", bookCharacters && "is-active")}
+                                        aria-pressed={bookCharacters}
+                                        onClick={() => {
+                                            setKindFilter("all");
+                                            setCategoryFilter(bookCharacters ? "all" : "character");
+                                            setBookCharacters(!bookCharacters);
+                                            setPage(1);
+                                        }}
+                                    >
+                                        绘本角色
+                                    </button>
+                                )}
                                 <section className="collection-filter-group assets-folder-filter">
                                     <div className="collection-folder-heading">
                                         <span className="collection-filter-label">{t("library.assets.page.myFolders")}</span>
@@ -942,6 +974,7 @@ export default function AssetsPage() {
                                         } else {
                                             setViewMode("trash");
                                             setKindFilter("all");
+                                            setBookCharacters(false);
                                             setCategoryFilter("all");
                                         }
                                         setPage(1);
@@ -1212,6 +1245,9 @@ export default function AssetsPage() {
             </Modal>
 
             <AssetDrawer
+                bookProfile={workspaceTeamId ? undefined : bookProfile.data}
+                bookProfileError={workspaceTeamId ? undefined : bookProfile.error?.message}
+                onMakeBook={workspaceTeamId ? undefined : (id) => navigate("/picture-books/roles?character=" + encodeURIComponent(id))}
                 asset={previewAsset}
                 onClose={() => setPreviewAsset(null)}
                 onCopy={copyAssetText}

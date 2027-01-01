@@ -745,7 +745,10 @@ func (r *Repository) AssetBusinessReferences(userID string, assetID string) ([]R
 		Scan(&candidateProjects).Error; err != nil {
 		return nil, err
 	}
-	result := make([]ResourceDirectReference, 0, len(projects)+len(shotProjects)+len(candidateProjects))
+	result, err := r.LinkedBookRoles(userID, assetID)
+	if err != nil {
+		return nil, err
+	}
 	for _, project := range append(append(projects, shotProjects...), candidateProjects...) {
 		result = append(result, ResourceDirectReference{Kind: "项目", ID: project.ID, Title: project.Title})
 	}

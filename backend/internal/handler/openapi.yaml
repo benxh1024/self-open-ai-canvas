@@ -49,6 +49,267 @@ tags:
   - name: discover
     description: 发现广场公开浏览、点赞、模板复刻与管理员上架管理
 paths:
+  /picture-book-roles:
+    get:
+      tags: [assets]
+      summary: 获取我的角色、当前版本、相关绘本与候选设定
+      responses:
+        '200': { description: id 为基础档案 ID，profileId 为内部设定 ID，characterLink 固定核对过的基础版本。disabled 为 true 的设定仅供查看与恢复。 }
+    post:
+      tags: [assets]
+      summary: 通过 profile 新建或通过 source 从本人已入库的绘本保存角色
+      description: 随 profile 传 characterLink 复用本人的有效基础档案。省略时在同一事务创建基础档案和绘本设定。每个主体只能启用一份绘本设定。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              oneOf:
+                - required: [profile]
+                - required: [source]
+              properties:
+                profile: { $ref: '#/components/schemas/PictureRoleProfile' }
+                characterLink: { $ref: '#/components/schemas/PictureRoleLink' }
+                source:
+                  type: object
+                  required: [bookId, version, role]
+                  properties:
+                    bookId: { type: string }
+                    version: { type: integer, minimum: 1 }
+                    role: { type: string }
+      responses:
+        '200': { description: 已保存的角色 }
+        '409': { $ref: '#/components/responses/Error' }
+  /picture-book-roles/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/PictureBookID' }
+    put:
+      tags: [assets]
+      summary: 保存设定并清除候选，内容变更时创建新版本
+      description: 路径使用基础角色 ID。保存 profile 时可用 characterLink 核对同一主体的新版本。单独提交 revision 与 enabled 可移出或恢复绘本设定。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision]
+              oneOf:
+                - required: [profile]
+                - required: [enabled]
+              properties:
+                revision: { type: integer, minimum: 1 }
+                profile: { $ref: '#/components/schemas/PictureRoleProfile' }
+                characterLink: { $ref: '#/components/schemas/PictureRoleLink' }
+                enabled: { type: boolean, description: 移出时保留历史设定和基础档案 }
+      responses:
+        '200': { description: 更新后的角色 }
+        '409': { $ref: '#/components/responses/Error' }
+  /picture-book-roles/{id}/quote:
+    parameters:
+      - { $ref: '#/components/parameters/PictureBookID' }
+    post:
+      tags: [assets]
+      summary: 查询角色补全或画像报价
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision, action]
+              properties:
+                revision: { type: integer, minimum: 1 }
+                action: { type: string, enum: [profile, portrait] }
+      responses:
+        '200': { description: 费用上限 amount，单位为微积分 }
+        '409': { $ref: '#/components/responses/Error' }
+  /picture-book-roles/{id}/actions:
+    parameters:
+      - { $ref: '#/components/parameters/PictureBookID' }
+    post:
+      tags: [assets]
+      summary: 确认生成候选设定或画像
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision, action, maxCost]
+              properties:
+                revision: { type: integer, minimum: 1 }
+                action: { type: string, enum: [profile, portrait] }
+                maxCost: { type: integer, format: int64, minimum: 0 }
+      responses:
+        '200': { description: 排队中的角色 }
+        '409': { $ref: '#/components/responses/Error' }
+  /picture-books:
+    get:
+      tags: [assets]
+      summary: 个人绘本摘要，按最近修改排序
+      parameters:
+        - { name: published, in: query, schema: { type: boolean, default: false }, description: 仅返回已入库版本的书卡 }
+        - { name: family, in: query, schema: { type: boolean, default: false }, description: 仅返回本人选入亲子书架的成书，优先于 published }
+      responses:
+        '200': { description: 书卡含 id、title、cover、count、stage、version、dirty、revision、favorite、archived、family、busy 和 completed。检查时 completed 表示已查张数，其余为已有插画张数，含封面。工作台批量任务可含 work，成书可含阅读进度 progress 和适龄风险标记 publishedHold }
+        '401': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [assets]
+      summary: 保存个人绘本草稿，不提交生成任务
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [story, count, style]
+              properties:
+                story: { type: string, minLength: 1, maxLength: 2400 }
+                nickname: { type: string, maxLength: 20 }
+                style: { type: string, enum: [watercolor, crayon, clay] }
+                count: { type: integer, enum: [8, 12] }
+                original: { type: boolean, description: 保留原文分页 }
+                onlySelected: { type: boolean, description: 限定仅使用指定角色 }
+                characters:
+                  type: array
+                  maxItems: 12
+                  description: 第一位为主角，角色版本须为当前版，与 series 互斥
+                  items:
+                    type: object
+                    required: [id, version]
+                    properties:
+                      id: { type: string }
+                      version: { type: integer, minimum: 1 }
+                series:
+                  type: object
+                  additionalProperties: false
+                  required: [bookId, version, role]
+                  description: 选用本人当前成书中有内页参考图的角色，nickname 与 role 相同，沿用原书画风且 original 为 false
+                  properties:
+                    bookId: { type: string }
+                    version: { type: integer, minimum: 1 }
+                    role: { type: string }
+      responses:
+        '200': { description: 初始书稿，revision 为 1 }
+        '400': { $ref: '#/components/responses/Error' }
+  /picture-books/narrators:
+    get:
+      tags: [assets]
+      summary: 按当前账号可用的语音合成模型列出旁白及角色音色
+      responses:
+        '200':
+          description: 音色列表。未配置支持的渠道或价格时可为空。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code: { type: integer }
+                  msg: { type: string }
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/PictureBookNarrator' }
+        '401': { $ref: '#/components/responses/Error' }
+  /picture-books/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/PictureBookID' }
+    get:
+      tags: [assets]
+      summary: 读取本人最新书稿和后台制作进度
+      responses:
+        '200': { description: 书稿含 revision、stage、page、pages、idea、spent 和可选的 error、family、archived、publishedHold、work。work 含 action（finish 或 review）、done、total 和按本轮速度估算的可选 remainingSeconds。页面可含 wordless、checkImage、safetyHold、props（name、holder、state、visible）和 review（issue、suggestion、severity、kept）。问题等级为 critical、major 或 minor }
+        '404': { $ref: '#/components/responses/Error' }
+  /picture-books/{id}/copies:
+    parameters:
+      - { $ref: '#/components/parameters/PictureBookID' }
+    post:
+      tags: [assets]
+      summary: 从本人已保存的书稿免费另存新书，不发起生成
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision, mode]
+              additionalProperties: false
+              properties:
+                revision: { type: integer, minimum: 1 }
+                mode: { type: string, enum: [copy, restyle, replan], description: 复制图文、更换画风或改要求重新编排 }
+                style: { type: string, enum: [watercolor, crayon, clay], description: 仅 restyle 必填，须与原书不同 }
+                story: { type: string, minLength: 1, maxLength: 2400, description: 仅 replan 必填 }
+                original: { type: boolean, description: 仅 replan 可指定，系列故事不可为真 }
+      responses:
+        '200': { description: 独立书稿，返回新的 id 和 revision }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /picture-books/{id}/read:
+    parameters:
+      - { $ref: '#/components/parameters/PictureBookID' }
+    get:
+      tags: [assets]
+      summary: 打开当前成书，不含草稿、候选图或制作任务
+      parameters:
+        - { name: family, in: query, schema: { type: boolean, default: false }, description: 仅允许打开本人亲子书架上当前选入的成书 }
+      responses:
+        '200': { description: format、id、version、title、language 和有序的 pages，每页含 id、text、storageKey，无字内页含 wordless=true 且 text 为空，首项为封面。可含阅读进度 progress、朗读风格 readingStyle 与完整配音 narration。单旁白 clips 按页 ID 保存音频，分角色 parts 按页 ID 保存有序片段数组。每段含 storageKey、可选的 durationMs 和 synthesisRate，后者是合成请求语速百分比，缺省按 100 处理。 }
+        '404': { $ref: '#/components/responses/Error' }
+  /picture-books/{id}/progress:
+    parameters:
+      - { $ref: '#/components/parameters/PictureBookID' }
+    put:
+      tags: [assets]
+      summary: 同步本人当前成书的阅读进度
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [version, pageId]
+              properties:
+                version: { type: integer, minimum: 1 }
+                pageId: { type: string }
+                finished: { type: boolean, description: 仅最后一页允许标记读完 }
+      responses:
+        '200': { description: 返回 version、pageId、page、finished、readAt }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /picture-books/{id}/quote:
+    parameters:
+      - { $ref: '#/components/parameters/PictureBookID' }
+    post:
+      tags: [assets]
+      summary: 样张、续作、重画、单页改写、图文检查、修复复查或 AI 旁白报价，不预留积分
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PictureBookAction' }
+      responses:
+        '200': { description: amount 为本次微积分上限，images 为本次生成的插画张数，checks 为待检查图数，audioPages 为本次配音页数，audioSegments 为分角色待制作片段数，remaining 为样张之后的预估微积分 }
+        '409': { $ref: '#/components/responses/Error' }
+  /picture-books/{id}/actions:
+    parameters:
+      - { $ref: '#/components/parameters/PictureBookID' }
+    post:
+      tags: [assets]
+      summary: 确认生成、修改单页、恢复上一张或更新成书
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PictureBookAction' }
+      responses:
+        '200': { description: 更新后的书稿，异步任务按书稿进度查询 }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
   /admin/version:
     get:
       tags: [admin]
@@ -6027,6 +6288,8 @@ paths:
     get:
       tags: [assets]
       summary: 用户素材库
+      parameters:
+        - { in: query, name: bookCharacters, description: 仅列出已启用绘本设定的角色主体, schema: { type: integer, enum: [1] } }
       responses:
         "200":
           $ref: "#/components/responses/Envelope"
@@ -6356,6 +6619,7 @@ components:
       required: true
       content: { application/json: { schema: { type: object, required: [amountMicrocredits, idempotencyKey], properties: { amountMicrocredits: { type: integer, format: int64, minimum: 1 }, idempotencyKey: { type: string } } } } }
   parameters:
+    PictureBookID: { name: id, in: path, required: true, schema: { type: string } }
     TeamID: { name: teamId, in: path, required: true, schema: { type: string } }
     TeamRecordID: { name: id, in: path, required: true, schema: { type: string } }
     TeamMembershipID: { name: membershipId, in: path, required: true, schema: { type: string } }
@@ -6383,6 +6647,109 @@ components:
       in: cookie
       name: open_ai_canvas_session
   schemas:
+    PictureRoleLink:
+      type: object
+      additionalProperties: false
+      required: [id, versionId]
+      properties:
+        id: { type: string, description: 本人已确认的通用角色资产标识 }
+        versionId: { type: string, description: 本次核对的通用角色主版本标识 }
+    PictureRolePortrait:
+      type: object
+      additionalProperties: false
+      required: [storageKey]
+      properties:
+        storageKey: { type: string, description: 本人已就绪的图片资源键 }
+    PictureRoleProfile:
+      type: object
+      additionalProperties: false
+      required: [name, look, style]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 20 }
+        look: { type: string, minLength: 1, maxLength: 200 }
+        traits: { type: string, maxLength: 200 }
+        relations: { type: string, maxLength: 200 }
+        storageKey: { type: string, description: 本人已就绪的图片资源键，留空表示无参考图 }
+        style: { type: string, enum: [watercolor, crayon, clay] }
+        variants:
+          type: object
+          additionalProperties: false
+          description: 其他画风的参考图，不能重复当前 style
+          properties:
+            watercolor: { $ref: '#/components/schemas/PictureRolePortrait' }
+            clay: { $ref: '#/components/schemas/PictureRolePortrait' }
+            crayon: { $ref: '#/components/schemas/PictureRolePortrait' }
+        voiceProfileId: { type: string, description: 当前用户可用的声音档案标识 }
+        voiceName: { type: string, description: 名称由服务端按声音档案回填 }
+        speechVoiceId: { type: string, description: 绘本默认音色，取自 narrators }
+        speechVoiceName: { type: string, description: 按可用模型音色回填 }
+    PictureBookNarrator:
+      type: object
+      required: [id, name, model]
+      properties:
+        id: { type: string, description: 当前渠道模型与系统音色的组合标识 }
+        profileId: { type: string, description: 匹配本人系统声音档案时提供 }
+        name: { type: string }
+        model: { type: string }
+    PictureBookAction:
+      type: object
+      required: [action, revision]
+      additionalProperties: false
+      properties:
+        action: { type: string, enum: [sample, finish, redraw, edit, wordless, checked, restore, publish, rewrite, accept, dismiss, review, repair, keep, keepSelected, reopen, favorite, unfavorite, archive, unarchive, select, unselect, saveDialogue, saveReadingStyle, narratePage, narrateBook], description: wordless 将内页改为无字页，checked 确认已核对插画。repair 按建议重画并复查一页，须先报价。keep 保留原图，reopen 重新查看。收藏、归档和亲子选书只带 action 和 revision，制作中不可整理。select 和 unselect 限未归档成书 }
+        readingStyle:
+          type: object
+          description: 仅 saveReadingStyle 提交，免费保存全书目标语速及停顿，供新合成与原录音播放使用，语速单位为百分比
+          required: [preset, narratorRate, characterRate]
+          additionalProperties: false
+          properties:
+            preset: { type: string, enum: [warm, bedtime, lively, immersive] }
+            narratorRate: { type: integer, minimum: 80, maximum: 150 }
+            characterRate: { type: integer, minimum: 80, maximum: 150 }
+            roleRates:
+              type: array
+              description: 按书稿 roles 顺序指定各角色语速，不包含旁白，省略或空数组时统一使用 characterRate
+              items: { type: integer, minimum: 80, maximum: 150 }
+            pause: { type: string, enum: [short, natural, long], description: 自动段间停顿，省略时跟随风格，手动段前停顿优先 }
+        multi: { type: boolean, description: narratePage 或 narrateBook 使用已保存的分角色配音 }
+        line: { type: integer, minimum: 0, maximum: 23, description: 仅分角色 narratePage 的正文页可指定。按已保存分工从 0 计，只为指定段报价和制作，成功后仅更新该段 }
+        dialogue:
+          type: object
+          description: 仅 saveDialogue 提交，免费保存。索引 0 为旁白，其他索引按书稿 roles 顺序从 1 开始。
+          required: [voices, pages]
+          additionalProperties: false
+          properties:
+            voices:
+              type: array
+              items: { type: string, description: narrators 音色 ID，未出声角色可留空 }
+            pages:
+              type: array
+              description: 封面只允许一段旁白，无字页为空数组，每页按原文顺序完整覆盖
+              items:
+                type: array
+                maxItems: 24
+                items:
+                  type: object
+                  additionalProperties: false
+                  required: [end, speaker]
+                  properties:
+                    end: { type: integer, minimum: 1, description: 按 Unicode 码点计的结束偏移，不含该位置 }
+                    speaker: { type: integer, minimum: 0, maximum: 12 }
+                    pauseMs: { type: integer, minimum: 100, maximum: 2000, description: 本段之前的停顿毫秒数，仅非首段可设置，省略时自动安排 }
+        narratorId: { type: string, description: 仅 narratePage 或 narrateBook 必填。前者制作指定页，后者使用已有试听的同一音色补齐剩余页，跳过无字页。均须先报价。 }
+        pages:
+          type: array
+          description: 仅 keepSelected 必填，批量保留非 critical 且无适龄风险的建议页
+          minItems: 1
+          maxItems: 13
+          uniqueItems: true
+          items: { type: integer, minimum: 0, maximum: 12 }
+        tone: { type: string, enum: [short, playful, bedtime, interactive], description: 仅 rewrite 必填 }
+        pauseBeforePublish: { type: boolean, description: finish 时主动暂停入库，供家长检查。不会自动提交收费任务 }
+        revision: { type: integer, minimum: 1 }
+        page: { type: integer, minimum: 0, maximum: 12, description: 封面为 0，正文从 1 开始 }
+        text: { type: string, maxLength: 600, description: 新正文、书名或重画要求 }
+        maxCost: { type: integer, format: int64, minimum: 0, description: 提交生成时须等于本次报价 amount }
     UserAppearancePatch:
       type: object
       minProperties: 1

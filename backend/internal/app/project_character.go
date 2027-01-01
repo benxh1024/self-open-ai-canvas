@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	assetdomain "yingce/backend/internal/assets"
 	"yingce/backend/internal/model"
 
 	"gorm.io/gorm"
@@ -198,7 +199,7 @@ func (s *Service) CreateCharacter(userID string, req CreateCharacterRequest) (Ch
 	}
 	now := time.Now()
 	assetID, versionID := newID(), newID()
-	payload, err := characterAssetPayload(assetID, versionID, name, definition, now, now)
+	payload, err := assetdomain.CharacterPayload(assetID, versionID, name, definition, now, now)
 	if err != nil {
 		return CharacterAssetSummary{}, err
 	}
@@ -313,7 +314,7 @@ func (s *Service) CreateProjectCharacter(userID string, projectID string, req Cr
 	now := time.Now()
 	assetID := newID()
 	versionID := newID()
-	payload, err := characterAssetPayload(assetID, versionID, name, definition, now, now)
+	payload, err := assetdomain.CharacterPayload(assetID, versionID, name, definition, now, now)
 	if err != nil {
 		return ProjectCharacterDetail{}, err
 	}
@@ -681,7 +682,7 @@ func (s *Service) prepareNextCharacterVersion(asset *model.Asset, name string, d
 		voice.CreatedAt = now
 		voice.UpdatedAt = now
 	}
-	payload, err := characterAssetPayload(asset.ID, next.ID, name, json.RawMessage(definitionJSON), asset.CreatedAt, now)
+	payload, err := assetdomain.CharacterPayload(asset.ID, next.ID, name, json.RawMessage(definitionJSON), asset.CreatedAt, now)
 	if err != nil {
 		return model.Asset{}, model.AssetVersion{}, nil, nil, err
 	}
@@ -876,19 +877,6 @@ func normalizedCharacterDefinition(value map[string]any) (json.RawMessage, error
 		return nil, BadAuthRequest("角色设定格式无效")
 	}
 	return encoded, nil
-}
-
-func characterAssetPayload(assetID string, versionID string, name string, definition json.RawMessage, createdAt time.Time, updatedAt time.Time) (string, error) {
-	var value map[string]any
-	if err := json.Unmarshal(definition, &value); err != nil {
-		return "", err
-	}
-	payload, err := json.Marshal(map[string]any{
-		"id": assetID, "kind": "entity", "category": model.AssetCategoryCharacter, "status": model.AssetVersionStatusConfirmed,
-		"primaryVersionId": versionID, "title": name, "coverUrl": "", "tags": []string{}, "data": map[string]any{"definition": value},
-		"createdAt": createdAt.Format(time.RFC3339Nano), "updatedAt": updatedAt.Format(time.RFC3339Nano),
-	})
-	return string(payload), err
 }
 
 func voiceProfileSummary(profile model.VoiceProfile) VoiceProfileSummary {

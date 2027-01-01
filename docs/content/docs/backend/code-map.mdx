@@ -5,6 +5,30 @@ description: 从产品功能快速定位主要代码入口
 
 # 代码功能地图
 
+## AI 绘本
+
+- `web/src/pages/picture-books/dialogue.ts` 负责按原文初分对白、匹配声音和判断音频是否齐全。`speech-studio.tsx` 提供分工、分段与试听操作。`backend/internal/app/picture_book_dialogue.go` 校验边界并按分工变化清除失效片段。`picture_book_narration.go` 按段报价、复用、保存，阅读器依次播放同页片段。
+
+- `backend/internal/database/book_character_identity.go` 迁移已有角色和书稿。新建与迁移共用 `backend/internal/assets/character.go` 组装基础档案、形象和声音。`backend/internal/app/picture_book_roles.go` 用主体 ID 读取绘本设定并管理移出与恢复。`backend/internal/repository/asset_library.go` 负责素材库绘本角色筛选。
+
+- `web/src/router.tsx` 将工作台、角色、书架、编辑和阅读统一挂在 `/picture-books` 下。`web/src/pages/picture-books/index.tsx` 管理顶部导航和书架，`/picture-books/shelf?family=1` 进入亲子选书页。个人素材库通过 `/picture-books/roles?character=...` 传入通用角色标识。
+
+- `web/src/pages/picture-books/speech-studio.tsx` 负责单旁白选声、选页和试听。`editor.tsx` 处理报价和确认。`narration.tsx` 负责已保存音频与设备朗读的播放控制。`backend/internal/app/picture_book_narration.go` 根据可见的音频渠道列出系统音色，按页核价并校验音频归属。`picture_book_generation.go` 调度语音合成，`picture_books.go` 保存工作进度与成书旁白。
+
+- `web/src/pages/picture-books/shared-characters.tsx` 负责通用角色选择、分画风参考图和声音选择。`web/src/pages/assets/asset-library-panels.tsx` 是个人角色详情入口。`backend/internal/app/picture_book_characters.go` 核对通用角色版本、创建关联卡片，`internal/repository/picture_books.go` 查询当前关联，供删除检查和编辑使用。
+
+- `web/src/pages/picture-books/book-preview.tsx` 展示样张和成书，`editor.tsx` 负责切换编辑、确认报价和亲子选书。`picture_book_generation.go` 记录本轮成功张数和时间，`picture_books.go` 在读取时估算剩余时间。
+
+- `web/src/pages/picture-books/copies.tsx` 和 `backend/internal/app/picture_book_copies.go` 处理复制、更换画风和修改故事要求。插画对比与无字页在 `editor.tsx`，核对提醒、批量保留和适龄风险在 `editorial.tsx`。
+
+- `web/src/pages/picture-books/roles.tsx` 管理角色库、从书中保存、编辑、上传参考图和生成确认。`composer.tsx` 负责多角色选择与主角切换。`backend/internal/app/picture_book_roles.go` 处理角色资产、版本选择、书稿快照和名单校验。AI 任务共用绘本的报价、结算和任务调度。
+
+- `web/src/pages/picture-books/series.tsx` 处理系列故事的选角与建稿，`narration.tsx` 管理本机语音和翻页，`reader.tsx` 按稳定页标识恢复进度。`backend/internal/app/picture_book_reading.go` 校验进度、选取原书角色及已确认的参考图。`internal/repository/picture_books.go` 按账号和当前版本单独更新阅读位置。
+
+- `web/src/pages/picture-books/index.tsx` 管理工作台和素材库书架的进度、搜索、筛选与整理。`composer.tsx` 管理创作表单、本机暂存和旧想法复用，`inspiration.tsx` 提供故事开头。`editor.tsx` 处理样张、报价、制作和入库，`reader.tsx` 共用书稿试读和正式阅读视图。请求集中在 `web/src/services/api/picture-books.ts`。
+- `web/src/pages/picture-books/editorial.tsx` 展示角色、道具、候选文案和分级检查结果。`backend/internal/app/picture_book_continuity.go` 校验逐页道具安排、组装全书分镜并选择参考图。`picture_book_editorial.go` 负责出场名单、文字提示、改写、图文检查及修复复查的报价与结果解析。
+- `backend/internal/handler/picture_books.go` 注册个人接口。`internal/app/picture_books.go` 管理书稿和版本，`picture_book_generation.go` 负责模型筛选、报价、任务绑定与结果处理。`internal/repository/picture_books.go` 负责按用户查询、条件写入和成书资源锁定。
+
 ## 后台版本管理
 
 - `web/src/pages/admin/settings/version-management-page.tsx` 展示版本、发布说明和分步升级指引，接口位于 `web/src/services/api/admin-version.ts`。

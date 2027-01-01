@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -103,6 +104,27 @@ func TestDoubaoSeedAudioCreateUsesTextPromptWithoutResourceHeader(t *testing.T) 
 	body := spec.Body.(map[string]any)
 	if body["model"] != "seed-audio-1.0" || body["text_prompt"] != "你好" || body["audio_mode"] != "tts" || body["references"] != nil {
 		t.Fatalf("text-only body = %#v", body)
+	}
+}
+
+func TestDoubaoBookSpeechRate(t *testing.T) {
+	manifest, err := os.ReadFile("../../../plugin-packages/doubao-streaming-tts/manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	adapter, err := LoadManifest(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for speed, want := range map[string]string{"1.15": "15", "1.3": "30", "0.85": "-15", "1.5": "50"} {
+		spec, err := adapter.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{Capability: CapabilityAudio, Model: "seed-audio-1.0", Prompt: "你好", Extra: map[string]any{"audioSpeed": speed}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		config := spec.Body.(map[string]any)["audio_config"].(map[string]any)
+		if got := fmt.Sprint(config["speech_rate"]); got != want {
+			t.Errorf("speed %s => %s, want %s", speed, got, want)
+		}
 	}
 }
 

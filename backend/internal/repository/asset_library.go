@@ -11,12 +11,13 @@ import (
 )
 
 type UserAssetPageFilter struct {
-	Kind          string
-	Category      string
-	FolderID      *string
-	Uncategorized bool
-	Status        string
-	Query         string
+	BookCharacters bool
+	Kind           string
+	Category       string
+	FolderID       *string
+	Uncategorized  bool
+	Status         string
+	Query          string
 }
 
 type UserAssetFacetRow struct {
@@ -56,6 +57,11 @@ func (r *Repository) UserAssetFacets(userID string, status string) ([]UserAssetF
 }
 
 func userAssetFilteredQuery(query *gorm.DB, filter UserAssetPageFilter, includeSearch bool) *gorm.DB {
+	if filter.BookCharacters {
+		query = query.Where("kind = ? AND category = ? AND EXISTS (SELECT 1 FROM assets AS p WHERE p.user_id=assets.user_id AND p.character_asset_id=assets.id AND p.kind=? AND p.status<>?)", "entity", model.AssetCategoryCharacter, model.PictureBookRoleKind, model.AssetVersionStatusDraft)
+	}
+	// 绘本与绘本设定由工作台管理，素材库只展示基础档案。
+	query = query.Where("kind NOT IN ?", []string{model.PictureBookKind, model.PictureBookRoleKind})
 	if value := strings.TrimSpace(filter.Kind); value != "" {
 		query = query.Where("kind = ?", value)
 	}

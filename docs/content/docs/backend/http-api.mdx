@@ -5,6 +5,87 @@ description: 信封、错误码与 OpenAPI
 
 # HTTP API 合同
 
+## 个人绘本
+
+### 朗读风格
+
+- 向 `POST /api/picture-books/:id/actions` 提交 `action=saveReadingStyle`、当前 `revision` 与 `readingStyle`，仅保存到完整书稿。无需报价，不传 `maxCost`，不生成或替换录音。发布后 `/read` 返回该版本的 `readingStyle`。
+- `readingStyle` 包含 `preset`（`warm`、`bedtime`、`lively`、`immersive`）、旁白语速 `narratorRate` 和统一角色语速 `characterRate`。可选 `roleRates` 按书稿 `roles` 的固定顺序覆盖各角色，长度须与角色数一致，省略或空数组沿用统一值。语速为 80 至 150 的整数百分比。新书默认温馨讲述 115%，未指定风格的旧书沿用 100%。可选 `pause` 取 `short`、`natural`、`long`，不传时跟随预设。手动段前停顿优先。
+- 报价和制作读取已保存的参数，每段按其说话人传入 `audioSpeed`。录音返回的 `synthesisRate` 为合成请求百分比，缺省按 100 处理。回放时按目标语速与合成语速的比值调整，阅读器个人倍速仅保存在当前浏览器。
+
+### 分角色配音
+
+- 角色设定可提交 `speechVoiceId`，服务端从当前可用的 `GET /api/picture-books/narrators` 音色中核对并填写 `speechVoiceName`。音色列表中的可选 `profileId` 表示对应的本人系统声音档案。
+- 向 `POST /api/picture-books/:id/actions` 提交 `action=saveDialogue`、`revision`、`dialogue`，不传费用。分工的 `voices` 按旁白、书稿 roles 原顺序排列。每一页的 `pages[i]` 包含有序的 `{ end, speaker }`，speaker 是声音数组下标。end 是原文 Unicode 码点的结束偏移，不含该位置。封面以书名为原文，固定一段旁白。无字页空数组。正文每页 1–24 段，完整覆盖且不可另传文字。改字后该页分工清空。
+- 单页及全书沿用下方报价和确认接口，另传 `multi=true`，`narratorId` 必须与已保存的旁白一致。报价中 `audioPages` 计页，`audioSegments` 和任务进度计段。重做完整页会重新合成该页，补齐时只对缺失片段报价。阅读清单用 `narration.parts[page.id]` 返回按顺序播放的片段数组。
+
+- 分角色正文页的 `narratePage` 可在报价和确认时同时传 `line`，从 0 起指定已保存的台词段。只发送、计费和替换该段，失败保留旧录音。省略时沿用整页操作。指定单段不能切换整套配音模式或旁白。
+- 从第 2 段开始可在 `dialogue.pages[i][j]` 设置 `pauseMs`（100–2000 毫秒）。省略时按说话人和标点自动安排。只改停顿不清除配音。完整分角色配音随书稿发布时，阅读清单的 `pages[i].lines` 保存该版的分段、说话人编号和停顿。
+- 配音报价是授权上限。按秒计费时，每段按原文码点数除以 2 向上取整，再加 2 秒，至少预留 10 秒。单旁白每页算一段。按实测原音频时长逐段向上取整到秒结算，超出单段上限暂停核对。按次计费仍按实际请求数报价。播放时调整响度和停顿不改变原音频与账单。
+
+### 单旁白
+
+- `GET /api/picture-books/narrators` 返回当前用户可用的系统音色列表。每项有 `id`、`name`、`model`。未启用支持的已定价音频模型时为空。角色声音偏好不自动作为旁白。
+- 插画齐全并通过适龄限制后，向 `POST /api/picture-books/:id/quote` 提交 `revision`、`narratorId` 和 `action`。用 `narratePage` 加 `page` 制作或重做一页，封面为 0，读书名。用 `narrateBook` 补齐同音色缺少的页面，至少要有一页已生成的音频。无字页不参与。报价的 `amount` 是本轮微积分上限，`audioPages` 是本次计费页数。
+- 确认后向同一书稿的 `/actions` 提交相同参数和 `maxCost=amount`。用书稿的 `stage=narrating`、`page` 和 `work` 跟踪任务。中断后按已有结果重新报价，失败不会自动追加生成。切换声音并成功生成第一页新音频后，替换草稿中的原旁白。
+- 书稿可含未完成的 `narration`。发布后 `/read` 仅返回当前版本的整套旁白。音色保存在 `narration.narrator`，`narration.clips[page.id]` 保存 `storageKey` 及可选 `durationMs`，播放沿用素材访问授权。没有完整旁白的版本使用设备朗读。
+
+### 书稿和角色
+
+角色列表及保存结果的 `id` 是基础角色 ID，供选角、编辑、报价和生成使用。`profileId` 为内部绘本设定标识，可用于恢复旧设备选角。设定版本号与基础版本独立。`characterLink` 保存同一主体的 ID 与上次确认的基础版本 ID。创建时省略它会同时建立基础档案，提供它则沿用已确认的本人角色。编辑时仅可更新同一主体的版本。不能切换身份、重复建档或使用过期版本。用 `GET /api/assets?bookCharacters=1` 筛选启用绘本设定的角色。
+
+`profile.storageKey` 是默认画风参考图。`variants` 以其他画风名（watercolor、crayon、clay）为键，每项包含 `storageKey`。每种画风限一张。新书按画风选图，无对应图时使用默认图。声音选自 `GET /api/voice-profiles`，保存时服务端核对 `voiceProfileId` 并回填 `voiceName`。该操作不合成音频。
+
+书稿及操作成功后的书稿响应可含 `family`、`archived` 和 `publishedHold`，值为假时省略。书卡也可返回 `publishedHold`，表示当前成书有适龄提示，不能重新选入亲子书架。
+
+批量续画或检查期间，书稿和工作台书卡可返回 `work`，含 `action`（`finish` 或 `review`）、本轮已完成张数 `done`、本轮报价张数 `total`。首张完成后按本轮平均速度估算 `remainingSeconds`，已扣除当前任务的等待时间。估计时间已过则省略秒数。等待结算出现错误或进入入库阶段时不返回 `work`。全书进度仍按 `completed` 统计。
+
+仅登录用户可访问本人的绘本，团队空间无对应路由。
+
+创作时可提交 `characters` 数组，按顺序传入本人角色的 `id` 与当前 `version`，最多 12 位，名字不能重复。首位为主角，`onlySelected=true` 限制不新增角色。不可同时传 `series`。书稿通过 `profiles` 返回创建时固定的设定。角色已更新时拒绝旧版本请求。
+
+| 角色接口 | 行为 |
+| --- | --- |
+| `GET /api/picture-book-roles` | 本人角色列表，含已移出的设定（disabled 为 true）、当前设定、相关绘本、生成状态、实扣及待确认建议。 |
+| `POST /api/picture-book-roles` | 提交 `profile`（名字 name、外貌 look、画风 style，可选 traits、relations、storageKey）或 `source`（bookId、version、role）。引用已入库版本或本人有效图片。 |
+| `PUT /api/picture-book-roles/:id` | 提交 `revision` 和完整 `profile`。清除候选，设定有变时新增版本。传原值可舍弃候选。仅提交 revision 和 enabled 可移出或恢复，保留版本号，递增修订号。 |
+| `POST /api/picture-book-roles/:id/quote` | 提交 `revision` 和 `action`（profile 补全设定或 portrait 生成画像），返回微积分报价。 |
+| `POST /api/picture-book-roles/:id/actions` | 附加 `maxCost=amount` 确认费用。任务沿用绘本队列，轮询列表获取 `suggestion`。费用、修订号或状态变化时返回 409。 |
+
+| 请求 | 行为 |
+| --- | --- |
+| `GET /api/picture-books` | 返回个人书稿摘要。加 `?published=true` 仅返回有成书版本的素材库书卡。 |
+| `POST /api/picture-books` | 提交 `story`、`style`（watercolor、crayon 或 clay）、`count`（8 或 12），可选 `nickname` 和 `original`。只建草稿。 |
+| `GET /api/picture-books/:id` | 返回草稿、`revision`、制作步骤、当前页、已结算用量 `spent` 和可能的错误。 |
+| `POST /api/picture-books/:id/copies` | 只复制本人当前空闲书稿，带 `revision` 和 `mode`。已有分镜可用 `copy` 复制图文，或 `restyle` 指定不同的 `style` 并清空插画，用第 1 页 `redraw` 报价制作样张。`replan` 传新 `story` 和可选 `original` 重新建稿，系列故事不允许保留原文。三种方式均返回新书稿，不自动生成或计费。 |
+| `POST /api/picture-books/:id/quote` | 请求带 `revision` 和 `action`（sample、finish、redraw、rewrite、review、repair）。重画指定 `page`，仅 redraw 可带 `text`。返回生成图数 `images`、检查图数 `checks`（检查时）、本次上限 `amount` 和样张后的预计费用 `remaining`，金额均以微积分计。 |
+| `POST /api/picture-books/:id/actions` | 生成时带相同参数及 `maxCost=amount`。另支持 edit（替换正文或书名）、restore（切换上一张图）和 publish（将完整修改存为新版本）。封面为 0，内页从 1 开始。制作中、版本或费用变化返回 409。 |
+| `GET /api/picture-books/:id/read` | 仅返回入库时固定的书名、版本、语言与有序页面，首项为封面。页面独立保存文字和资源键，图片仍走授权资源接口。未入库或无权读取返回 404。 |
+| `PUT /api/picture-books/:id/progress` | 提交当前成书 `version`、稳定页标识 `pageId` 和可选 `finished`。仅最后一页可标记读完。未知页面返回 400，版本变化返回 409。成功返回进度，含从 0 开始的 `page` 和服务端时间 `readAt`。 |
+
+成书列表和阅读接口可附带当前账号上次保存的 `progress`。翻页按书串行写入，保留最后成功写入的位置，成书版本不变。新版本按 `pageId` 续读，已读完或页面不存在时从封面开始。
+
+列表和阅读接口均可带 `?family=true`。该选项只展示本人已选入的版本，优先于 `published`，单本未选入返回 404。通过 `actions` 传 `revision` 与 `select` 或 `unselect` 管理书卡的 `family`。只允许空闲、未归档的成书。归档和发布新版清除选书标记。此视图沿用当前家长身份，不授予其他账号或阅读设备权限。
+
+创建系列新故事时附带 `series`，包含本人已入库的 `bookId`、当前 `version` 和角色名 `role`。使用相同画风，`nickname` 等于角色名，`original` 为 false。服务端从原书已确认内页中优先选择出镜角色少的图片，固定角色外形和参考图。新书样张按参考图生成报价。
+
+两种列表均返回 `revision`、`favorite`、`archived` 和 `busy`，包含已归档书卡。书稿的 `completed` 计算已有插画的张数，处于 `checking` 时计算已有检查结果的张数，均含封面。成书列表的书名、封面和版本取自已入库内容，`completed` 为 `count + 1`。制作新版时仍能阅读已入库版本。
+
+整理书卡调用 `actions`，传当前 `revision` 和 `action`，取值为 `favorite`、`unfavorite`、`archive` 或 `unarchive`。不需报价，不传费用和页码。制作中或修订号过期返回 409。成功后刷新书卡和对应草稿的修订号。
+
+新故事的 `roles` 给出角色名和外形，每页 `cast` 列出实际入画者。可选的 `props` 逐页记录最多四件关键道具的 `name`、`holder`（无人持有为空字符串）、`state` 和 `visible`。道具出镜且有人持有时，该角色须在本页名单内。原有书稿可以继续编辑。下列操作均访问书稿，已入库版本保持不变，直至明确提交更新。
+
+- `rewrite` 提交正文页 `page` 和 `tone`（short、playful、bedtime、interactive）。完成后页面出现 `proposal`。以 `accept` 或 `dismiss` 和相同页码采纳或放弃，均无需报价。
+- `wordless` 显式清空内页正文和候选，阅读清单以 `wordless=true` 标记。改回非空正文用 `edit`。修改文字后本页及相邻已有图的页标记 `checkImage`，切换上一张仅标记本页。传 `checked` 和页码确认已看过，不生成 AI 检查结果。
+- `finish` 可指定 `pauseBeforePublish=true`。该选项、本地长句或重复提示 `notice`、插画待核对或适龄风险都会让首次入库停在 `proof`。
+- 可选图文检查明确返回适龄风险时，页面带 `safetyHold`，阻止入库及手动忽略。修改后须复查通过。若检查的是当前未修改的成书，也会移出亲子书架，须修订并重新发布后才能重新选入。
+- `review` 对未检查插画逐张报价，总价确认后每页提交一张图、全书分镜与相邻正文。每次只报该页最重要的一项问题。`review.issue` 和 `suggestion` 均为空代表未发现问题。有问题时新结果包含 `severity`（critical 优先处理、major 影响理解、minor 细节建议）。没有结果的页面仍待检查。改图清除本页结果，改字清除本页及相邻页结果。
+- `keep` 和 `reopen` 带 `page`，免费标记或撤回 `review.kept`。不改成书内容，不清空检查记录。
+- `keepSelected` 带非空且不重复的 `pages` 数组，批量保留有未处理建议的原图。遇到无效页、优先处理项或适龄风险时整批拒绝。
+- `repair` 带 `page`，使用该页未忽略的建议作为重画指令。报价包含一张图和一次复查，按当前图预估复查费用，两步分别限制费用。确认后先保存新图与原图，再复查该页。复查超出分步限额或失败可用 `review` 重新报价检查待查页。修复不会循环重画或自动发布。
+
+异步制作期间轮询书稿。`writing` 为撰写故事，`drawing` 为画插画，`rewriting` 为单页改写，`checking` 为图文检查，`binding` 为入库。账单待核对时保留当前步骤和原任务，通过 `error` 提示等待，不允许重复提交。其他状态包括 draft、sample、proof、ready、failed。失败时保留已完成页面，回到工作台重新报价。删除使用既有 `DELETE /api/assets/:id`，制作中禁止删除。普通素材同步和选择器不返回绘本。
+
 ## 管理员版本信息
 
 `GET /api/admin/version` 读取本机信息并按需获取最新正式版。`POST /api/admin/version/check` 强制刷新，不接收仓库地址或凭据。两个接口均要求管理员登录，匿名返回 401，普通用户返回 403，响应禁止浏览器或共享缓存存储。

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	assetdomain "yingce/backend/internal/assets"
 	"yingce/backend/internal/model"
 )
 
@@ -46,7 +47,7 @@ func (s *Service) CopyOfficialCharacter(userID, id string, req CopyOfficialChara
 	}
 	now := time.Now()
 	assetID, versionID := newID(), newID()
-	payload, err := characterAssetPayload(assetID, versionID, name, definition, now, now)
+	payload, err := assetdomain.CharacterPayload(assetID, versionID, name, definition, now, now)
 	if err != nil {
 		return CharacterAssetSummary{}, err
 	}

@@ -53,6 +53,7 @@
 ### 专项设计合同（`docs/design/`）
 - [管理后台 UI 与布局规范](design/admin-ui-design-standard.md) · [管理后台 PC 视觉回归基线](design/admin-ui-visual-regression-baseline.md)
 - [团队空间、积分划拨与素材共享](design/team-workspace-design.md)
+- [亲子绘本产品策划与验收场景](design/family-picture-books.md)
 - [资源访问与 OSS/CDN 分发架构重构](design/resource-delivery-architecture.md)
 - [画布批量生成一致性治理](design/canvas-consistency-repair.mdx) · [画布节点可读性](design/canvas-node-visual-contrast.mdx) · [画布浮动控件](design/canvas-floating-controls.mdx)
 - [站点及外观与皮肤主题设计合同](design/site-appearance-and-skins.mdx) · [UI 皮肤库架构设计](design/ui-skin-library.mdx) · [工作区外壳设计沉淀](design/workspace-shell-design.mdx)

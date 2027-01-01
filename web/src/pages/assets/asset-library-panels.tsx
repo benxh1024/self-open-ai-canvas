@@ -1,6 +1,8 @@
 // 素材库的批量操作条、空态、筛选组、详情抽屉与图片放大。
 
 import { Button, Drawer, Tag } from "antd";
+import { Link } from "react-router";
+import type { RoleCard } from "@/services/api/picture-books";
 import { Box, CheckCheck, Clapperboard, Copy, Download, FileText, FileUp, LayoutGrid, Link2, Maximize2, Mic, Plus, RotateCcw, ShieldCheck, Trash2, ZoomIn, ZoomOut, type LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { AudioPlayButton, CharacterAssetCover } from "@/components/assets/asset-rich-cover";
@@ -262,6 +264,9 @@ function CharacterArchive({ asset }: { asset: Extract<LibraryAsset, { kind: "ent
 }
 
 export function AssetDrawer({
+    bookProfile,
+    bookProfileError,
+    onMakeBook,
     asset,
     onClose,
     onCopy,
@@ -269,6 +274,9 @@ export function AssetDrawer({
     ark,
 }: {
     asset: LibraryAsset | null;
+    bookProfile?: RoleCard;
+    bookProfileError?: string;
+    onMakeBook?: (id: string) => void;
     onClose: () => void;
     onCopy: (asset: LibraryAsset) => void;
     onDownload: (asset: LibraryAsset) => void;
@@ -359,7 +367,44 @@ export function AssetDrawer({
                             <p className="asset-archive-section-body">{asset.note}</p>
                         </div>
                     ) : null}
+                    {onMakeBook &&
+                        asset.kind === "entity" &&
+                        asset.category === "character" &&
+                        (bookProfileError ? (
+                            <p role="alert">{bookProfileError}</p>
+                        ) : (
+                            bookProfile && (
+                                <section className="asset-archive-section">
+                                    <span className="asset-archive-section-title">绘本设定 · 第 {bookProfile.version} 版</span>
+                                    <p className="asset-archive-section-body">
+                                        {bookProfile.profile.name} · {bookProfile.profile.look}
+                                    </p>
+                                    {bookProfile.disabled ? (
+                                        <Link className="underline" to="/picture-books/roles?removed=1">
+                                            已移出，前往我的角色恢复
+                                        </Link>
+                                    ) : (
+                                        bookProfile.characterLink.versionId !== asset.primaryVersionId && <p>基础档案有更新，可在制作绘本时核对。</p>
+                                    )}
+                                    {bookProfile.books?.length ? (
+                                        <details>
+                                            <summary className="cursor-pointer">相关绘本 · {bookProfile.books.length}</summary>
+                                            {bookProfile.books.map((book) => (
+                                                <Link className="block py-1 underline" key={book.id} to={"/picture-books/" + book.id}>
+                                                    {book.title}
+                                                </Link>
+                                            ))}
+                                        </details>
+                                    ) : null}
+                                </section>
+                            )
+                        ))}
                     <div className="asset-archive-actions">
+                        {onMakeBook && !bookProfile?.disabled && asset.kind === "entity" && asset.category === "character" && asset.status === "confirmed" && asset.primaryVersionId && (
+                            <Button type="primary" onClick={() => onMakeBook(asset.id)}>
+                                用这个角色做绘本
+                            </Button>
+                        )}
                         {asset.kind === "text" ? (
                             <Button type="primary" icon={<Copy className="size-4" />} onClick={() => onCopy(asset)}>
                                 复制文本

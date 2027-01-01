@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	assetdomain "yingce/backend/internal/assets"
 	"yingce/backend/internal/model"
 )
 
@@ -160,7 +161,7 @@ func (s *Service) LinkProjectAsset(userID string, projectID string, req LinkProj
 	if category == "" {
 		category = asset.Category
 	}
-	if err := assignableAssetCategory(category, asset.Category); err != nil {
+	if err := s.checkProjectCategory(userID, asset, category); err != nil {
 		return ProjectAssetSummary{}, err
 	}
 	folderID, err := s.resolveProjectAssetFolderID(projectID, req.FolderID)
@@ -343,7 +344,7 @@ func (s *Service) UpdateProjectAsset(userID string, projectID string, assetID st
 	}
 	if req.Category != nil {
 		category := model.AssetCategory(strings.TrimSpace(*req.Category))
-		if err := assignableAssetCategory(category, asset.Category); err != nil {
+		if err := s.checkProjectCategory(userID, asset, category); err != nil {
 			return ProjectAssetSummary{}, err
 		}
 		asset.Category = category
@@ -469,7 +470,7 @@ func (s *Service) ConfirmProjectAssetCandidate(userID string, projectID string, 
 		if candidate.Category == model.AssetCategoryCharacter {
 			kind = "entity"
 			var characterPayload string
-			characterPayload, marshalErr = characterAssetPayload(assetID, versionID, candidate.Name, json.RawMessage(candidate.DetailsJSON), now, now)
+			characterPayload, marshalErr = assetdomain.CharacterPayload(assetID, versionID, candidate.Name, json.RawMessage(candidate.DetailsJSON), now, now)
 			payload = []byte(characterPayload)
 		} else {
 			if projectVisualCategory(candidate.Category) {
@@ -585,6 +586,22 @@ func validAssetCategory(category model.AssetCategory) bool {
 	default:
 		return false
 	}
+}
+
+func (s *Service) checkProjectCategory(user string, asset *model.Asset, category model.AssetCategory) error {
+	if model.IsPictureBookAsset(asset.Kind) {
+		return BadAuthRequest("请使用素材库中的角色基础档案")
+	}
+	if asset.Kind == "entity" && asset.Category == model.AssetCategoryCharacter && category != asset.Category {
+		refs, err := s.repo.LinkedBookRoles(user, asset.ID)
+		if err != nil {
+			return err
+		}
+		if len(refs) > 0 {
+			return BadAuthRequest("角色有绘本设定，不能更改分类")
+		}
+	}
+	return assignableAssetCategory(category, asset.Category)
 }
 
 // assignableAssetCategory 校验用户请求的目标分类。方舟认证分类只由认证结果写入，

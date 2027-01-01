@@ -63,6 +63,8 @@ func TestEvaluateManifestOperatorBoundaries(t *testing.T) {
 		{name: "ceil step", template: map[string]any{"$ceilStep": []any{11, 5}}, want: 15},
 		{name: "add", template: map[string]any{"$add": []any{1, 2, 3.5}}, want: 6.5},
 		{name: "multiply", template: map[string]any{"$multiply": []any{2, 3}}, want: 6},
+		{name: "integer percent", template: map[string]any{"$multiply": []any{1.15, 100}}, want: 115},
+		{name: "fractional percent", template: map[string]any{"$multiply": []any{1.125, 100}}, want: 112.5},
 		{name: "min", template: map[string]any{"$min": []any{3, 1, 2}}, want: 1},
 		{name: "max", template: map[string]any{"$max": []any{3, 1, 2}}, want: 3},
 		{name: "omit empty", template: map[string]any{"$omitEmpty": "  "}, want: nil},
