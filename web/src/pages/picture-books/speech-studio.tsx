@@ -15,7 +15,7 @@ import { TakeReview } from "./take-review";
 import { audioForPage, dialogueFor, soloDialogue, splitNarration } from "./dialogue";
 import { Narration, type Audition } from "./narration";
 
-export type SpeechJob = { multi?: boolean } & ({ action: "narratePage"; page: number; line?: number; splitAt?: number[]; narratorId: string } | { action: "narrateBook"; narratorId: string });
+export type SpeechJob = { multi?: boolean } & ({ action: "narratePage"; page: number; line?: number; replacePending?: boolean; splitAt?: number[]; emphasizeEnding?: boolean; narratorId: string } | { action: "narrateBook"; narratorId: string });
 
 function SplitLine({ words, disabled, split }: { words: string; disabled: boolean; split: (at: number) => void }) {
     const chars = Array.from(words);
@@ -378,9 +378,9 @@ export function SpeechStudio({
                                             {!changed && !missing && voice && (!track || same) && (
                                                 <Button
                                                     size="small"
-                                                    disabled={disabled || pendingStyle || hasPending(part?.storageKey)}
+                                                    disabled={disabled || pendingStyle}
                                                     aria-label={rowTitle + (part?.storageKey ? "重做本句报价" : "制作本句报价")}
-                                                    onClick={() => quote({ action: "narratePage", page, narratorId: voice.id, multi: true, line: j })}
+                                                    onClick={() => quote(track ? speechRedo(book, { page, line: j, words, clip: part }) : { action: "narratePage", page, narratorId: voice.id, multi: true, line: j })}
                                                 >
                                                     {part?.storageKey ? "重做本句报价" : "制作本句报价"}
                                                 </Button>

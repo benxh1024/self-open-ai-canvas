@@ -198,7 +198,7 @@ export function SpeechCheck({ book, disabled, listen, stop, requote, repair, sav
                             按句修复报价
                         </Button>
                     )}
-                    {requote && !pending(r) && (
+                    {requote && (
                         <Button size="small" disabled={busy || !!playing} aria-label={label(r) + "重做报价"} onClick={() => requote(r)}>
                             重做报价
                         </Button>

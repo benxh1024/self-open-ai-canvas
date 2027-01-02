@@ -222,11 +222,39 @@ mock.module("@/services/api/picture-books", () => ({
                                           : p,
                             ),
                         }
-                      : id === "sample"
-                        ? { ...repairDraft, id, stage: "sample", spent: 4100000, pages: repairDraft.pages.map((p, i) => ({ ...p, text: "故事" + i, storageKey: i === 1 ? p.storageKey : "", review: undefined })) }
-                        : repairDraft,
-    quoteBook: async (_: string, action: BookAction) => {
+                      : ["sample", "voicedSample", "wordlessSample", "sampleLine"].includes(id)
+                        ? {
+                              ...repairDraft,
+                              id,
+                              stage: "sample",
+                              spent: 4100000,
+                              speechNotes: id === "sampleLine" ? { "resource:a": { pending: true, other: { storageKey: "resource:retry" } }, "resource:b": { status: "different", issue: "个别字有差异" } } : undefined,
+                              dialogue:
+                                  id === "sampleLine"
+                                      ? {
+                                            solo: true,
+                                            voices: [narrator.id],
+                                            pages: [
+                                                [{ speaker: 0, end: 3 }],
+                                                [
+                                                    { speaker: 0, end: 2 },
+                                                    { speaker: 0, end: 3 },
+                                                ],
+                                            ],
+                                        }
+                                      : undefined,
+                              narration:
+                                  id === "sampleLine"
+                                      ? { narrator, clips: {}, parts: { "1": [{ storageKey: "resource:a" }, { storageKey: "resource:b" }] } }
+                                      : id === "voicedSample"
+                                        ? { narrator, clips: { "1": { storageKey: "resource:voice-sample" } } }
+                                        : undefined,
+                              pages: repairDraft.pages.map((p, i) => ({ ...p, wordless: i === 1 && id === "wordlessSample", text: "故事" + i, storageKey: i === 1 ? p.storageKey : "", review: undefined })),
+                          }
+                        : { ...repairDraft, imageRoute: "chosen" },
+    quoteBook: async (id: string, action: BookAction) => {
         quotes.push(action);
+        if (action.action === "voiceSample") return { images: 0, audioPages: 1, audioAmount: 100000, amount: 100000, auditionPage: 1, remaining: 0, speechLines: [{ line: 0, text: "故事1", amount: 100000 }] };
         if (action.action === "narrateBook" || action.action === "narratePage")
             return {
                 speechLines: action.action === "narratePage" ? [{ line: action.line ?? 0, text: action.line === 1 ? "答" : "滴答", amount: 100000 }] : undefined,
@@ -236,11 +264,13 @@ mock.module("@/services/api/picture-books", () => ({
                 remaining: 0,
             };
         if (action.action === "finish") {
+            if (action.coverOnly) return { amount: 4000000, images: 1, remaining: 0 };
             const plan = action.production;
-            const audio = plan && plan.mode !== "read" ? (plan.audition ? 1 : 9) : 0;
+            const audio = plan && plan.mode !== "read" ? (plan.audition ? 1 : id === "voicedSample" ? 8 : 9) : 0;
             const checks = plan?.review ? 9 : 0;
             return { amount: 32000000 + (audio + checks) * 100000, images: 8, remaining: audio === 1 ? 800000 : 0, audioPages: audio, auditionPage: 1, audioAmount: audio * 100000, checks, reviewAmount: checks * 100000 };
         }
+        if (action.action === "repair" && action.imageRoute === "chosen") return { amount: 200000, images: 1, checks: 1, remaining: 0, imageRoute: "chosen", imageRoutes: [{ id: "chosen", label: "童画" }], imagePixels: "1024x1024" };
         return { amount: 4100000, images: 1, checks: 1, remaining: 0 };
     },
     updateBook: async (_: string, action: BookAction) => {
@@ -382,7 +412,16 @@ test("修复在家长确认合并费用后才提交一次", async () => {
         await act(async () => {
             await Bun.sleep(30);
         });
-        expect(quotes).toEqual([{ action: "repair", page: 1, revision: 12 }]);
+        expect(quotes).toEqual([{ action: "repair", page: 1, revision: 12, imageRoute: "chosen" }]);
+        expect(document.querySelector(".pb-quote")?.textContent).toContain("童画 · 1024×1024");
+        expect(document.querySelector(".pb-quote")?.textContent).toContain("本次最多 0.2 积分");
+        await act(async () => {
+            document.querySelector<HTMLInputElement>(".ant-modal input[type=checkbox]")!.click();
+        });
+        await act(async () => {
+            await Bun.sleep(30);
+        });
+        expect(quotes.at(-1)?.imageRoute).toBeUndefined();
         expect(submitted).toHaveLength(0);
         expect(document.querySelector(".pb-quote")?.textContent).toContain("本次最多 4.1 积分");
         expect(document.querySelector(".pb-quote")?.textContent).toContain("移除手中的红伞");
@@ -457,6 +496,16 @@ test("选择灵感要先确认，样张显示真实续作费用，书稿可免�
             await Bun.sleep(30);
         });
         expect(document.querySelector(".pb-quote")?.textContent).toContain("本次最多 32 积分");
+        await click(".pb-completion-options > label input[type=checkbox]");
+        await act(async () => {
+            await Bun.sleep(35);
+        });
+        expect(quotes.at(-1)).toEqual({ action: "finish", revision: 12, coverOnly: true });
+        expect(document.querySelector(".pb-completion-bill")?.textContent).toContain("本次最多 4 积分");
+        await click(".pb-completion-options > label input[type=checkbox]");
+        await act(async () => {
+            await Bun.sleep(35);
+        });
         expect(document.querySelector(".pb-completion-modes [aria-pressed=true]")?.textContent).toContain("亲子共读");
         await click(".pb-completion-modes button:nth-child(2)");
         for (let i = 0; i < 2; i++)
@@ -466,7 +515,7 @@ test("选择灵感要先确认，样张显示真实续作费用，书稿可免�
         expect(quotes.at(-1)?.production).toMatchObject({ mode: "single", audition: true, narratorId: narrator.id, review: false, dialogue: { solo: true, voices: [narrator.id] } });
         expect(document.querySelector(".pb-completion-bill")?.textContent).toContain("本次最多 32.1 积分");
         expect(document.querySelector(".pb-completion-bill")?.textContent).toContain("其余配音预计 0.8 积分");
-        await click(".pb-completion input[type=checkbox]");
+        await click(".pb-completion fieldset input[type=checkbox]");
         await act(async () => {
             await Bun.sleep(35);
         });
@@ -494,6 +543,77 @@ test("选择灵感要先确认，样张显示真实续作费用，书稿可免�
         expect(host.querySelector(".pb-editor")).toBeTruthy();
         expect(submitted.length).toBe(before);
         expect(positions).toHaveLength(0);
+    } finally {
+        await act(async () => root.unmount());
+        client.clear();
+        host.remove();
+    }
+});
+
+test("有声样张单独确认，只听第 1 页，续作跳过原录音并默认手动入库", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const client = new QueryClient();
+    const root = createRoot(host);
+    const before = submitted.length;
+    async function settle() {
+        for (let i = 0; i < 2; i++)
+            await act(async () => {
+                await Bun.sleep(30);
+            });
+    }
+    async function render(id: string) {
+        await act(async () =>
+            root.render(
+                <QueryClientProvider client={client}>
+                    <MemoryRouter>
+                        <BookEditor key={id} user="owner" id={id} />
+                    </MemoryRouter>
+                </QueryClientProvider>,
+            ),
+        );
+        await settle();
+    }
+    async function click(selector: string) {
+        await act(async () => document.querySelector<HTMLButtonElement>(selector)!.click());
+        await settle();
+    }
+    try {
+        await render("sampleLine");
+        expect(host.querySelector<HTMLButtonElement>(".pb-sample .ant-btn-primary")?.disabled).toBe(true);
+        await click(".pb-sample-voice .pb-check-row > .pb-options button");
+        expect(quotes.at(-1)).toMatchObject({ action: "narratePage", page: 1, line: 1, multi: true, narratorId: narrator.id });
+        await click(".ant-modal-close");
+        expect(submitted.length).toBe(before);
+        const retry = '.pb-sample-voice button[aria-label$="再录一次，查看报价"]';
+        await click(retry);
+        expect(quotes.at(-1)).toMatchObject({ action: "narratePage", page: 1, line: 0, multi: true, narratorId: narrator.id, replacePending: true });
+        expect(document.querySelector(".pb-quote")?.textContent).toContain("成功后替换上一次的新录音");
+        await click(".ant-modal-close");
+        expect(submitted.length).toBe(before);
+        await render("wordlessSample");
+        expect(host.querySelector(".pb-sample-voice")).toBeNull();
+        await render("sample");
+        await click(".pb-sample-voice button");
+        expect(quotes.at(-1)).toMatchObject({ action: "voiceSample", page: 1, production: { mode: "single", review: false, audition: true, narratorId: narrator.id } });
+        expect(document.querySelector(".pb-completion")?.textContent).toContain("旁白 · 故事1");
+        expect(document.querySelector(".pb-completion")?.textContent).not.toContain("剩余插画");
+        await click(".ant-modal-close");
+        expect(submitted.length).toBe(before);
+        await click(".pb-sample-voice button");
+        await click(".ant-modal-footer .ant-btn-primary");
+        expect(submitted.slice(before)).toMatchObject([{ action: "voiceSample", page: 1, maxCost: 100000 }]);
+        await render("voicedSample");
+        await click(".pb-sample-voice .pb-listen button");
+        expect(audioReads.at(-1)).toBe("resource:voice-sample");
+        await click(".pb-sample .ant-btn-primary");
+        expect(document.querySelector(".pb-completion-bill")?.textContent).toContain("剩余配音 · 8 页");
+        await click(".ant-modal-footer .ant-btn-primary");
+        expect(submitted.at(-1)).toMatchObject({ action: "finish", maxCost: 32800000, pauseBeforePublish: true, production: { mode: "single", narratorId: narrator.id, audition: false } });
+        await render("sampleLine");
+        await click(retry);
+        await click(".ant-modal-footer .ant-btn-primary");
+        expect(submitted.at(-1)).toMatchObject({ action: "narratePage", page: 1, line: 0, maxCost: 100000, replacePending: true });
     } finally {
         await act(async () => root.unmount());
         client.clear();
@@ -1110,7 +1230,13 @@ test("分角色分段、合并、免费保存后才能发起多段试听报价",
         await click("简单模式");
         expect(host.textContent).toContain("待复听 1 段");
         expect(button("试听新录音")).toBeTruthy();
+        await click("再录一次·查看报价");
+        const repeat = { action: "narratePage", page: 1, line: 1, multi: true, narratorId: narrator.id, replacePending: true };
+        expect(quote).toHaveBeenLastCalledWith(repeat);
         await click("专业模式");
+        expect(button("重做本页报价").disabled).toBe(true);
+        await act(async () => host.querySelectorAll<HTMLButtonElement>(".pb-utterance")[1].querySelector<HTMLButtonElement>('button[aria-label$="重做本句报价"]')!.click());
+        expect(quote).toHaveBeenLastCalledWith(repeat);
         await click("试听当前录音");
         expect(audioReads.at(-1)).toBe("resource:second");
         await click("试听新录音");
@@ -1127,6 +1253,8 @@ test("分角色分段、合并、免费保存后才能发起多段试听报价",
         expect(chooseTake).toHaveBeenCalledTimes(3);
         await render({ ...sampled, revision: book.revision + 6, speechNotes: { "resource:original": { pending: true, other: { storageKey: "resource:failed" } } } });
         await click("单旁白");
+        await click("再录一次·查看报价");
+        expect(quote).toHaveBeenLastCalledWith({ action: "narratePage", page: 1, multi: false, narratorId: narrator.id, replacePending: true });
         await click("按句修复报价");
         expect(quote).toHaveBeenLastCalledWith({ action: "narratePage", narratorId: narrator.id, page: 1, line: 0, multi: true, splitAt: [7] });
         expect(chooseTake).toHaveBeenCalledTimes(3);
@@ -1242,6 +1370,24 @@ test("已保存的旁白按页播放，暂停、重听、切页、加载失败�
         expect(audioReads.at(-1)).toBe("resource:audio2");
         expect(sources[6].start.mock.calls[0][0]).toBeCloseTo(0.95 + 0.55 + 0.62, 5);
         audioTime = 0;
+        const unfinished = { ...parts, [pages[1].id]: [clips[pages[1].id], { storageKey: "" }] };
+        await act(async () =>
+            root.render(
+                <MemoryRouter key="draft">
+                    <ReadingView exitPreview={() => {}} book={{ title: "小熊", pages, narration: { narrator, clips: {}, parts: unfinished } }} />
+                </MemoryRouter>,
+            ),
+        );
+        await click("试听本页");
+        expect(audioReads.at(-1)).toBe("resource:audio0");
+        await act(async () => sources.at(-1)!.onended!());
+        expect(host.textContent).toContain("试听本页");
+        await click("下一页");
+        expect(host.textContent).toContain("本页配音还没录齐");
+        expect(host.textContent).not.toContain("试听本页");
+        await click("下一页");
+        await click("试听本页");
+        expect(audioReads.at(-1)).toBe("resource:audio2");
         expect([quotes.length, submitted.length]).toEqual(before);
     } finally {
         await act(async () => root.unmount());

@@ -192,13 +192,15 @@ type bookVoiceOption struct {
 	ModelID  string           `json:"modelId"`
 }
 type speechStep struct {
-	SynthesisRate int   `json:"synthesisRate,omitempty"`
-	Line          int   `json:"line,omitempty"`
-	Speaker       int   `json:"speaker,omitempty"`
-	Page          int   `json:"page"`
-	Limit         int64 `json:"limit"`
+	EmphasizeEnding bool  `json:"emphasizeEnding,omitempty"`
+	SynthesisRate   int   `json:"synthesisRate,omitempty"`
+	Line            int   `json:"line,omitempty"`
+	Speaker         int   `json:"speaker,omitempty"`
+	Page            int   `json:"page"`
+	Limit           int64 `json:"limit"`
 }
 type bookSpeechPlan struct {
+	Sample *bookProduction `json:"sample,omitempty"`
 	// 只有新确认的整书任务可以共用额度。已排队的旧任务仍按原单段上限执行。
 	Remaining *int64            `json:"remaining,omitempty"`
 	Single    bool              `json:"single,omitempty"`
@@ -439,7 +441,11 @@ func (plan *bookSpeechPlan) task(d *bookDocument, step speechStep) (CreateTaskRe
 	text := d.speechText(step.Page)
 	if plan.Cast != nil {
 		v = plan.Cast[step.Speaker]
-		text = d.lineText(step.Page, step.Line)
+		script := d.Dialogue
+		if plan.Sample != nil {
+			script = plan.Sample.Dialogue
+		}
+		text = script.lineText(text, step.Page, step.Line)
 	}
 	// 慢读按每秒两字加两秒停顿估算预留，短句至少十秒。
 	seconds := max(10, (utf8.RuneCountInString(text)+1)/2+2)
@@ -449,7 +455,11 @@ func (plan *bookSpeechPlan) task(d *bookDocument, step speechStep) (CreateTaskRe
 	if step.SynthesisRate != 0 {
 		config["audioSpeed"] = strconv.FormatFloat(float64(step.SynthesisRate)/100, 'f', -1, 64)
 	}
-	return bookTaskRequest(d, v.Choice, "audio", "tts", bookSynthesisText(text), config), v.ModelID
+	text = bookSynthesisText(text)
+	if step.EmphasizeEnding {
+		text = strings.TrimSuffix(text, "。") + "！"
+	}
+	return bookTaskRequest(d, v.Choice, "audio", "tts", text, config), v.ModelID
 }
 
 func (s *Service) planBookSpeech(user string, d *bookDocument, req PictureBookAction, job *bookJob) (*bookJob, error) {
@@ -457,9 +467,27 @@ func (s *Service) planBookSpeech(user string, d *bookDocument, req PictureBookAc
 		return nil, BadAuthRequest("请先完成图文并处理适龄提示")
 	}
 	for _, p := range d.Pages {
-		if p.Image == "" || p.SafetyHold {
+		if p.SafetyHold {
 			return nil, BadAuthRequest("请先完成插画并处理适龄提示")
 		}
+		if p.Image != "" {
+			continue
+		}
+		// 插画未齐时只允许按原分工重做样张的已录片段。
+		if req.Action != "narratePage" || req.Page != 1 || (req.Line == nil && !req.ReplacePending) || req.SplitAt != nil {
+			return nil, BadAuthRequest("请先完成插画并处理适龄提示")
+		}
+		if err := d.validateVoiceSample(); err != nil {
+			return nil, err
+		}
+		line := 0
+		if req.Line != nil {
+			line = *req.Line
+		}
+		if _, err := d.recording(req.Page, line); err != nil {
+			return nil, err
+		}
+		break
 	}
 	if req.SplitAt != nil {
 		if err := d.splitRecordedLine(req); err != nil {
@@ -536,18 +564,26 @@ func (s *Service) quoteBookSpeech(user string, d *bookDocument, req PictureBookA
 			if !plan.Single && req.Multi && same && !complete && len(n.Parts[p.ID]) > 0 && n.Parts[p.ID][j].StorageKey != "" {
 				continue
 			}
+			var note *bookSpeechNote
 			if same {
-				clips := n.recordings(p.ID)
-				if j < len(clips) {
-					if note := d.SpeechNotes[clips[j].StorageKey]; note != nil && note.Pending {
-						return nil, BadAuthRequest("请先选择要保留的录音，再重新制作")
-					}
+				if clips := n.recordings(p.ID); j < len(clips) {
+					note = d.SpeechNotes[clips[j].StorageKey]
 				}
+			}
+			if req.ReplacePending {
+				if note == nil || !note.Pending || note.Other == nil {
+					return nil, BadAuthRequest("当前片段没有待选录音，请重新核对")
+				}
+			} else if note != nil && note.Pending {
+				return nil, BadAuthRequest("请先选择要保留的录音，或在新录音旁点击「再录一次」")
 			}
 			if req.Multi && plan.Cast[line.Speaker].ID == "" {
 				return nil, BadAuthRequest("角色音色已不可用，请重新分配声音")
 			}
-			step := speechStep{Page: i, Line: j, Speaker: line.Speaker, SynthesisRate: d.ReadingStyle.rate(line.Speaker)}
+			if req.EmphasizeEnding && !strings.HasSuffix(bookSynthesisText(d.lineText(i, j)), "。") {
+				return nil, BadAuthRequest("只能把合成文字末尾的句号换成感叹号")
+			}
+			step := speechStep{EmphasizeEnding: req.EmphasizeEnding, Page: i, Line: j, Speaker: line.Speaker, SynthesisRate: d.ReadingStyle.rate(line.Speaker)}
 			probe, modelID := plan.task(d, step)
 			if len(spokenChars(probe.Prompt)) == 0 {
 				return nil, BadAuthRequest("台词段必须包含可朗读的文字，请重新分句")
@@ -595,6 +631,14 @@ func (s *Service) applyBookSpeech(ctx context.Context, user string, d *bookDocum
 	}
 	d.PlannedNarrator = ""
 	plan := d.Job.Speech
+	if opt := plan.Sample; opt != nil {
+		// 换声或换分工时等首段成功再切换，失败仍可播放旧样张。
+		if !d.sameSampleVoice(opt) {
+			d.Narration = nil
+		}
+		d.Dialogue, d.ReadingStyle = opt.Dialogue, opt.Style
+		plan.Sample = nil
+	}
 	narrator := plan.Voice.bookNarrator
 	multi := plan.Cast != nil
 	if d.Narration == nil || d.Narration.Narrator.ID != narrator.ID || (d.Narration.Parts != nil) != multi {

@@ -110,6 +110,8 @@ export function ReadingView({
     const current = book.pages[index];
     const track = book.narration;
     const narrated = track && book.pages.every((p) => p.wordless || audioForPage(track, p.id));
+    const partialPreview = !!exitPreview && !!track && !narrated;
+    const pageClips = current && (narrated || partialPreview) ? audioForPage(track, current.id) : undefined;
     function turn(delta: number) {
         setIndex((i) => Math.max(0, Math.min(total, i + delta)));
     }
@@ -292,6 +294,7 @@ export function ReadingView({
                             <small>{speedKey ? "风格仅本次 · 倍速本机记忆" : "仅本次试读"}</small>
                         </div>
                     )}
+                    {partialPreview && current && !current.wordless && !pageClips && <small role="status">本页配音还没录齐，可回到编辑逐句试听。</small>}
                     {saveError ? (
                         <small role="alert">
                             进度未同步 · {saveError} <button onClick={() => save?.(index)}>重试</button>
@@ -313,9 +316,11 @@ export function ReadingView({
                                     readingStyle={override ?? savedStyle}
                                     page={index}
                                     text={index ? current.text : book.title}
-                                    voiceName={narrated ? track.narrator.name : undefined}
-                                    multi={!!track?.parts && !!narrated}
-                                    clips={narrated ? audioForPage(track, current.id) : undefined}
+                                    key={partialPreview ? index : "book"}
+                                    preview={partialPreview && !!pageClips}
+                                    voiceName={narrated || pageClips ? track?.narrator.name : undefined}
+                                    multi={!!track?.parts && !!pageClips}
+                                    clips={pageClips}
                                     nextClips={narrated && book.pages[index + 1] ? audioForPage(track, book.pages[index + 1].id) : undefined}
                                     lines={current.lines ?? book.dialogue?.pages[index] ?? undefined}
                                     wordless={current.wordless}

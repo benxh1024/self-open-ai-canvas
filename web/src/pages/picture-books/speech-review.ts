@@ -93,7 +93,8 @@ export type SpeechReport = SpeechSegment & Inspection & { transcript?: string; m
 export function speechRedo(book: BookDraft, part: SpeechSegment) {
     const track = book.narration!;
     const multi = !!track.parts;
-    return { action: "narratePage" as const, page: part.page, narratorId: track.narrator.id, multi, ...(multi && part.page > 0 ? { line: part.line } : {}) };
+    const pending = part.clip && book.speechNotes?.[part.clip.storageKey]?.pending;
+    return { action: "narratePage" as const, page: part.page, narratorId: track.narrator.id, multi, ...(multi && part.page > 0 ? { line: part.line } : {}), ...(pending ? { replacePending: true } : {}) };
 }
 
 export function splitRepair(book: BookDraft, part: SpeechSegment) {

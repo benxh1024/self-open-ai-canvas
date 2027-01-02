@@ -47,6 +47,28 @@ func TestPictureBookDeleteLine(t *testing.T) {
 	}
 }
 
+func TestPictureBookDeleteMissingLastLine(t *testing.T) {
+	d := &bookDocument{}
+	d.Pages = []bookPage{{Image: "cover"}, {ID: "p", Image: "image", Text: "嘀嘀！开到木架，沙沙声。"}}
+	d.Stage, d.Error, d.Page = "failed", "配音未完成", 1
+	d.Dialogue = &bookDialogue{Solo: true, Pages: [][]bookLine{nil, {{End: 3}, {End: 8}, {End: 12}}}}
+	d.Narration = &bookNarration{Parts: map[string][]bookAudio{"p": {{StorageKey: "a"}, {StorageKey: "b", StartMs: 920, SynthesisRate: 115}, {}}}}
+	if d.retainOtherLines(1, "嘀嘀！开到木架！") || d.retainOtherLines(1, "嘀嘀！开上木架。") || d.retainOtherLines(1, "开到木架，沙沙声。") {
+		t.Fatal("kept changed text or incomplete audio")
+	}
+	before := bookSynthesisText(d.lineText(1, 1))
+	if !d.retainOtherLines(1, "嘀嘀！开到木架。") {
+		t.Fatal("missing final line should be removable")
+	}
+	d.Pages[1].Text = "嘀嘀！开到木架。"
+	if d.Stage != "proof" || d.Error != "" {
+		t.Fatal("stale failure after removing unrecorded segment")
+	}
+	if before != bookSynthesisText(d.lineText(1, 1)) || !d.Narration.hasPage("p") || !slices.Equal(d.Narration.Parts["p"], []bookAudio{{StorageKey: "a"}, {StorageKey: "b", StartMs: 920, SynthesisRate: 115}}) {
+		t.Fatal("saved recording or synthesis text changed")
+	}
+}
+
 func TestPictureBookNarration(t *testing.T) {
 	t.Setenv(whisperLangEnv, "")
 	s, db := pictureBookTestService(t)
@@ -328,6 +350,10 @@ func TestPictureBookNarration(t *testing.T) {
 		if other == nil || d.SpeechNotes[other.StorageKey].Status != "different" || d.Narration.Clips[key] != sample {
 			t.Fatal("automatic review missed mismatch")
 		}
+		retry := PictureBookAction{Action: "narratePage", Page: 1, NarratorID: voice, ReplacePending: true, Revision: d.Revision}
+		if price, err := s.ApplyPictureBookAction(owner, b.ID, retry, true); err != nil || len(price.(bookQuote).SpeechLines) != 1 {
+			t.Fatal("single narrator retry", price, err)
+		}
 		line := 0
 		action(PictureBookAction{Action: "keepTake", Page: 1, Line: &line})
 		if d.SpeechNotes[sample.StorageKey].Pending || d.Narration.Clips[key] != sample {
@@ -607,6 +633,47 @@ func TestPictureBookNarration(t *testing.T) {
 			again.Revision = d.Revision
 			if _, err := s.ApplyPictureBookAction(owner, b.ID, again, true); err == nil {
 				t.Fatal("overwrote unselected take")
+			}
+			again.ReplacePending = true
+			previous := *note.Other
+			wrong := int64(9)
+			invalid := again
+			invalid.MaxCost = &wrong
+			if _, err := s.ApplyPictureBookAction(owner, b.ID, invalid, false); err == nil {
+				t.Fatal("accepted stale retry price")
+			}
+			otherLine := 0
+			for _, bad := range []PictureBookAction{
+				{Action: "narrateBook", NarratorID: voice, Multi: true},
+				{Action: "narratePage", Page: 1, NarratorID: voice, Multi: true},
+				{Action: "narratePage", Page: 1, NarratorID: voice, Multi: true, Line: &otherLine},
+				{Action: "narratePage", Page: 1, NarratorID: voice},
+				{Action: "narratePage", Page: 1, NarratorID: voice, Multi: true, Line: &line, SplitAt: []int{6}},
+			} {
+				bad.Revision, bad.ReplacePending = d.Revision, true
+				if _, err := s.ApplyPictureBookAction(owner, b.ID, bad, true); err == nil {
+					t.Fatal("accepted invalid retry", bad)
+				}
+			}
+			for _, broken := range []bool{true, false} {
+				again.Revision = d.Revision
+				price, err := s.ApplyPictureBookAction(owner, b.ID, again, true)
+				if err != nil || price.(bookQuote).Amount != cost || len(price.(bookQuote).SpeechLines) != 1 || price.(bookQuote).SpeechLines[0].Line != line {
+					t.Fatal("wrong retry quote", price, err)
+				}
+				reload()
+				if d.Revision != again.Revision || d.Job != nil || *d.SpeechNotes[trimmed.StorageKey].Other != previous {
+					t.Fatal("quote changed pending take")
+				}
+				action(again)
+				run(broken)
+				note = d.SpeechNotes[trimmed.StorageKey]
+				if d.Narration.Parts[key][1] != trimmed || note == nil || !note.Pending || note.Other == nil || (*note.Other == previous) != broken {
+					t.Fatal("wrong retry selection", broken)
+				}
+			}
+			if d.SpeechNotes[previous.StorageKey] != nil || !d.speechNeedsReview(false) {
+				t.Fatal("stale candidate or missing review")
 			}
 			choose := PictureBookAction{Action: "useTake", Page: 1, Line: &line}
 			paid := d.Spent

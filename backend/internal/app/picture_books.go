@@ -31,8 +31,12 @@ type PictureBookIdea struct {
 }
 
 type PictureBookAction struct {
+	EmphasizeEnding    bool              `json:"emphasizeEnding,omitempty"`
+	ImageRoute         string            `json:"imageRoute,omitempty"`
+	CoverOnly          bool              `json:"coverOnly,omitempty"`
 	Production         *bookProduction   `json:"production,omitempty"`
 	ReadingStyle       *bookReadingStyle `json:"readingStyle,omitempty"`
+	ReplacePending     bool              `json:"replacePending,omitempty"`
 	SplitAt            []int             `json:"splitAt,omitempty"`
 	Line               *int              `json:"line,omitempty"`
 	StartMs            *int64            `json:"startMs,omitempty"`
@@ -97,6 +101,7 @@ type bookWork struct {
 }
 
 type PictureBook struct {
+	ImageRoute      string                     `json:"imageRoute,omitempty"`
 	SpeechNotes     map[string]*bookSpeechNote `json:"speechNotes,omitempty"`
 	PageTakes       map[string]bookPageTake    `json:"pageTakes,omitempty"`
 	PlannedNarrator string                     `json:"plannedNarrator,omitempty"`
@@ -350,8 +355,14 @@ func (s *Service) ApplyPictureBookAction(user, id string, req PictureBookAction,
 	if d.Job != nil || d.Revision != req.Revision {
 		return nil, NewAppError(409, "绘本进度已变化，请重新打开")
 	}
-	if req.Production != nil && req.Action != "finish" {
-		return nil, BadAuthRequest("整本制作选项只用于完成插画")
+	if req.CoverOnly && req.Action != "finish" {
+		return nil, BadAuthRequest("仅续作插画时可以只做封面")
+	}
+	if req.ImageRoute != "" && req.Action != "finish" && (req.Action != "repair" || req.ImageRoute != d.ImageRoute) {
+		return nil, BadAuthRequest("修复时只能沿用本书已选择的插画渠道或自动选择")
+	}
+	if req.Production != nil && req.Action != "finish" && req.Action != "voiceSample" {
+		return nil, BadAuthRequest("请在有声样张或整本制作中设置讲述方式")
 	}
 	speech := req.Action == "narratePage" || req.Action == "narrateBook"
 	if (req.Action == "saveReadingStyle") != (req.ReadingStyle != nil) {
@@ -365,6 +376,12 @@ func (s *Service) ApplyPictureBookAction(user, id string, req PictureBookAction,
 	}
 	if req.SplitAt != nil && (req.Action != "narratePage" || !req.Multi || req.Page == 0 || req.Line == nil || len(req.SplitAt) == 0) {
 		return nil, BadAuthRequest("按句修复须指定已录旁白和拆分位置")
+	}
+	if req.ReplacePending && (req.Action != "narratePage" || req.SplitAt != nil || req.Multi && req.Page != 0 && req.Line == nil) {
+		return nil, BadAuthRequest("再录一次只能指定一条待选录音")
+	}
+	if req.EmphasizeEnding && (req.Action != "narratePage" || req.Line == nil || req.SplitAt != nil) {
+		return nil, BadAuthRequest("调整句末语气仅适用于单段配音")
 	}
 	takeAction := req.Action == "keepTake" || req.Action == "useTake"
 	if req.Line != nil && !takeAction && req.Action != "setLineStart" && (req.Page == 0 || req.Action != "narratePage" || !req.Multi) {
@@ -546,13 +563,13 @@ func (s *Service) ApplyPictureBookAction(user, id string, req PictureBookAction,
 			}
 			publish = true
 		}
-	case "sample", "finish", "redraw", "rewrite", "review", "repair", "narratePage", "narrateBook":
+	case "sample", "voiceSample", "finish", "redraw", "rewrite", "review", "repair", "narratePage", "narrateBook":
 		plan, err := s.planBookJob(user, d, req)
 		if err != nil {
 			return nil, err
 		}
 		if quote {
-			if req.Action == "narratePage" {
+			if plan.Action == "narratePage" {
 				for _, step := range plan.Speech.Steps {
 					input, _ := plan.Speech.task(d, step)
 					plan.Quote.SpeechLines = append(plan.Quote.SpeechLines, bookSpeechLineQuote{Line: step.Line, Text: input.Prompt, Amount: step.Limit})
@@ -563,6 +580,10 @@ func (s *Service) ApplyPictureBookAction(user, id string, req PictureBookAction,
 		if req.MaxCost == nil || *req.MaxCost != plan.Quote.Amount {
 			return nil, NewAppError(409, "报价有变化，请重新确认费用")
 		}
+		if req.Action == "finish" {
+			d.ImageRoute = req.ImageRoute
+		}
+		plan.Quote.ImageRoutes = nil
 		if req.Action == "finish" || req.Action == "review" || plan.Speech != nil {
 			plan.Batch = &bookBatch{Started: time.Now().UTC()}
 		}

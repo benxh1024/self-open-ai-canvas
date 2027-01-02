@@ -1,15 +1,32 @@
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { Link } from "react-router";
 import { Button } from "antd";
-import { BookHeart, BookOpen, PencilLine, Plus } from "lucide-react";
+import { Mic, BookHeart, BookOpen, PencilLine, Plus } from "lucide-react";
 import { CachedResourceImage } from "@/components/cached-resource-image";
-import type { BookDraft } from "@/services/api/picture-books";
+import { audioForPage } from "./dialogue";
+import { Narration, type Audition } from "./narration";
+import type { SpeechSegment } from "./speech-review";
+import { TakeReview } from "./take-review";
+import type { BookDraft, TakeAction } from "@/services/api/picture-books";
 import { pageIssue, pageLabel } from "./editorial";
 
 type PreviewProps = { book: BookDraft; disabled: boolean; edit: (index: number) => void };
 
-export function SamplePreview({ book, disabled, edit, changeText, children }: PreviewProps & { changeText: (index: number) => void; children: ReactNode }) {
+export function SamplePreview({
+    book,
+    disabled,
+    edit,
+    changeText,
+    children,
+    voiceSample,
+    chooseTake,
+    redoLine,
+}: PreviewProps & { redoLine: (part: SpeechSegment) => void; voiceSample?: () => void; chooseTake: (action: TakeAction) => void; changeText: (index: number) => void; children: ReactNode }) {
     const page = book.pages[1];
+    const player = useRef<Audition>(null);
+    const track = book.narration;
+    const clips = audioForPage(track, page.id);
+    const choosing = clips?.some((c) => book.speechNotes?.[c.storageKey]?.pending);
     const proposal = book.pages.findIndex((p) => p.proposal);
     return (
         <section className="pb-preview pb-sample" aria-label="样张确认">
@@ -19,6 +36,36 @@ export function SamplePreview({ book, disabled, edit, changeText, children }: Pr
             <div className="pb-decision">
                 <small>第 1 页{page.cast?.length ? " · " + page.cast.join("、") : ""}</small>
                 <blockquote>{page.wordless ? "这一页只看图，留给孩子自己讲。" : page.text}</blockquote>
+                {voiceSample && !page.wordless && (
+                    <div className="pb-sample-voice">
+                        {track ? (
+                            <>
+                                <Narration
+                                    ref={player}
+                                    key={book.revision}
+                                    preview
+                                    multi={!!track.parts}
+                                    page={1}
+                                    text={page.text}
+                                    clips={clips}
+                                    lines={book.dialogue?.pages[1] ?? undefined}
+                                    readingStyle={book.readingStyle}
+                                    voiceName={track.narrator.name}
+                                    next={() => {}}
+                                />
+                                {book.speechNotes && <TakeReview professional redo={track.parts || choosing ? redoLine : undefined} book={book} disabled={disabled} choose={chooseTake} listen={(part, clip) => player.current?.playLine(clip, part.line)} />}
+                            </>
+                        ) : (
+                            <small>想听听这个故事？可选单人讲述或多角色演绎，只为第 1 页配音。</small>
+                        )}
+                        <div className="pb-options">
+                            <Button icon={<Mic />} disabled={disabled || choosing} onClick={voiceSample}>
+                                {!track ? "制作有声样张" : clips ? "重做样张配音" : "补齐样张配音"}
+                            </Button>
+                            <small>{track ? "沿用录音做完整本，已录片段不再收费。" : "单独报价，也可直接做完整本。"}</small>
+                        </div>
+                    </div>
+                )}
                 <h2>这幅画和角色，像你想的那样吗？</h2>
                 <p>满意就保留这一页，接着画封面和其余 {book.idea.count - 1} 页。</p>
                 {proposal >= 0 && (

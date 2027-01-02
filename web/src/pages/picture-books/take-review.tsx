@@ -55,6 +55,11 @@ export function TakeReview({ professional, book, disabled, choose, listen, redo,
                                 {other ? "采用" + name : note.other ? "保留当前" : "复听无误"}
                             </Button>
                         )}
+                        {other && note.pending && redo && (
+                            <Button size="small" disabled={disabled} aria-label={title + "再录一次，查看报价"} onClick={() => redo(part)}>
+                                再录一次 · 查看报价
+                            </Button>
+                        )}
                     </div>
                     {info?.text && <small>识别　{info.text}</small>}
                 </div>

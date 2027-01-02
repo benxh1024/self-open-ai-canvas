@@ -7,6 +7,10 @@ description: 从产品功能快速定位主要代码入口
 
 ## AI 绘本
 
+- `backend/internal/app/picture_book_generation.go` 按用户可用目录筛选指定插画渠道、预检报价并限定只做封面的任务范围。`web/src/pages/picture-books/completion-modal.tsx` 提供选择和确认，`speech-audio.ts` 播放前处理静音后的窄脉冲。
+
+- `web/src/pages/picture-books/book-preview.tsx` 展示第 1 页有声样张和录音选择，`completion-modal.tsx` 区分本页配音与整本续作授权。`backend/internal/app/picture_book_completion.go` 校验样张条件、分工和声音，续作复用已录片段。
+
 - `web/src/pages/picture-books/dialogue.ts` 按原文初分对白与单人讲述、匹配声音并判断音频是否齐全。`completion-modal.tsx` 和 `speech-studio.tsx` 提供分工、分段和试听操作。`speech-review.ts` 将问题段的拆分位置换算为整页码点位置，`editor.tsx` 展示逐句报价，`take-review.tsx` 对比新旧录音。
 
 - `backend/internal/app/picture_book_dialogue.go` 校验分句边界，按分工变化清除失效片段。`picture_book_takes.go` 管理按句修复、缺段拆短、录音选择、分句恢复与书稿引用清理。`picture_book_narration.go` 负责合成文字处理、按段报价、复用与保存。`picture_book_generation.go` 在发布前检查待复听状态。

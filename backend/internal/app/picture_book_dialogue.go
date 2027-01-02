@@ -33,13 +33,18 @@ func (d *bookDocument) retainOtherLines(page int, next string) bool {
 	p := d.Pages[page]
 	parts := d.Narration.Parts[p.ID]
 	lines := d.Dialogue.Pages[page]
-	if len(lines) < 2 || len(parts) != len(lines) || !d.Narration.hasPage(p.ID) {
+	if len(lines) < 2 || len(parts) != len(lines) {
 		return false
 	}
 	text := []rune(p.Text)
 	cut, start, size := -1, 0, 0
 	for i, line := range lines {
-		if string(text[:start])+string(text[line.End:]) == next {
+		match := string(text[:start])+string(text[line.End:]) == next
+		// 末段删去后，上一段的中文逗号改成句号，与实际发送给语音模型的结尾相同。
+		if i == len(lines)-1 && start > 0 && text[start-1] == '，' && string(text[:start-1])+"。" == next {
+			match = true
+		}
+		if match {
 			if cut >= 0 {
 				return false
 			}
@@ -49,6 +54,15 @@ func (d *bookDocument) retainOtherLines(page int, next string) bool {
 	}
 	if cut < 0 {
 		return false
+	}
+	for i, clip := range parts {
+		if i != cut && clip.StorageKey == "" {
+			return false
+		}
+	}
+	if parts[cut].StorageKey == "" && d.Stage == "failed" && d.Page == page {
+		d.Error = ""
+		d.endBookEdit()
 	}
 	delete(d.PageTakes, p.ID)
 	lines = slices.Delete(lines, cut, cut+1)
@@ -61,7 +75,7 @@ func (d *bookDocument) retainOtherLines(page int, next string) bool {
 	return true
 }
 
-func (d *bookDocument) validateDialogue(script *bookDialogue, voices map[string]bookVoiceOption) error {
+func (d *bookDocument) validateDialogue(script *bookDialogue, voices map[string]bookVoiceOption, sampleOnly bool) error {
 	wantVoices := len(d.Roles) + 1
 	if script.Solo {
 		wantVoices = 1
@@ -77,6 +91,9 @@ func (d *bookDocument) validateDialogue(script *bookDialogue, voices map[string]
 	for i, lines := range script.Pages {
 		if d.Pages[i].SafetyHold || d.PublishedHold {
 			return BadAuthRequest("请先完成插画并处理适龄提示")
+		}
+		if sampleOnly && i > 1 && len(lines) == 0 {
+			continue
 		}
 		if d.Pages[i].Wordless {
 			if len(lines) != 0 {
@@ -112,7 +129,7 @@ func (d *bookDocument) saveDialogue(script *bookDialogue, voices map[string]book
 	if slices.ContainsFunc(d.Pages, func(p bookPage) bool { return p.Image == "" }) {
 		return BadAuthRequest("请先完成插画")
 	}
-	if err := d.validateDialogue(script, voices); err != nil {
+	if err := d.validateDialogue(script, voices, false); err != nil {
 		return err
 	}
 	if n := d.Narration; n != nil && script.Solo && (n.Parts == nil || d.Dialogue.Solo) && n.Narrator.ID == script.Voices[0] {
@@ -157,12 +174,16 @@ func (d *bookDocument) saveDialogue(script *bookDialogue, voices map[string]book
 }
 
 func (d *bookDocument) lineText(page, index int) string {
-	lines := d.Dialogue.Pages[page]
+	return d.Dialogue.lineText(d.speechText(page), page, index)
+}
+
+func (script *bookDialogue) lineText(text string, page, index int) string {
+	lines := script.Pages[page]
 	start := 0
 	if index > 0 {
 		start = lines[index-1].End
 	}
-	return strings.TrimSpace(string([]rune(d.speechText(page))[start:lines[index].End]))
+	return strings.TrimSpace(string([]rune(text)[start:lines[index].End]))
 }
 
 func (n *bookNarration) hasPage(id string) bool {

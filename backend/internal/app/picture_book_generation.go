@@ -24,7 +24,23 @@ type bookSpeechLineQuote struct {
 	Amount int64  `json:"amount"`
 }
 
+type bookImageRoute struct {
+	ID         string `json:"id"`
+	Label      string `json:"label"`
+	PriceLabel string `json:"priceLabel,omitempty"`
+}
+
+func bookImageRouteID(c DramaModelChoice) string {
+	if c.LogicalModelID != "" {
+		return "logical:" + c.LogicalModelID
+	}
+	return "channel:" + c.ChannelID + ":" + c.ModelKey
+}
+
 type bookQuote struct {
+	ImagePixels   string                `json:"imagePixels,omitempty"`
+	ImageRoute    string                `json:"imageRoute,omitempty"`
+	ImageRoutes   []bookImageRoute      `json:"imageRoutes,omitempty"`
 	SpeechLines   []bookSpeechLineQuote `json:"speechLines,omitempty"`
 	ReviewAmount  int64                 `json:"reviewAmount,omitempty"`
 	AudioAmount   int64                 `json:"audioAmount,omitempty"`
@@ -67,6 +83,12 @@ func (s *Service) planBookJob(user string, d *bookDocument, req PictureBookActio
 		return nil, err
 	}
 	job := &bookJob{Action: req.Action, Instruction: req.Text, Page: req.Page, Tone: req.Tone, PauseBeforePublish: req.PauseBeforePublish}
+	if req.Action == "voiceSample" {
+		if req.Page != 1 || req.Production == nil || !req.Production.Audition || req.Production.Review {
+			return nil, BadAuthRequest("有声样张只制作第 1 页配音")
+		}
+		return s.planSampleVoice(user, d, req.Production)
+	}
 	if req.Action == "narratePage" || req.Action == "narrateBook" {
 		return s.planBookSpeech(user, d, req, job)
 	}
@@ -102,8 +124,18 @@ func (s *Service) planBookJob(user string, d *bookDocument, req PictureBookActio
 	case "portrait":
 		job.Quote.Images = 1
 	case "finish":
+		if d.speechNeedsReview(false) {
+			return nil, BadAuthRequest("请先复听并确认样张录音")
+		}
 		if len(d.Pages) < 2 || d.Pages[1].Image == "" {
 			return nil, BadAuthRequest("请先完成样张")
+		}
+		if req.CoverOnly {
+			if req.Production != nil || req.PauseBeforePublish || req.Page != 0 || d.Pages[0].Image != "" || d.Version != 0 || d.PublishedHold || slices.ContainsFunc(d.Pages, func(p bookPage) bool { return p.SafetyHold }) {
+				return nil, BadAuthRequest("只做封面仅适用于缺少封面的样张，不包含配音、检查或入库")
+			}
+			job.Action, job.Quote.Images = "redraw", 1
+			break
 		}
 		for _, p := range d.Pages {
 			if p.Image == "" {
@@ -130,8 +162,22 @@ func (s *Service) planBookJob(user string, d *bookDocument, req PictureBookActio
 	if err != nil {
 		return nil, err
 	}
+	selectImage := req.Action == "finish" || req.Action == "repair"
+	if selectImage {
+		for _, option := range choices {
+			c := option.Choice
+			label := option.Label
+			if c.ModelKey != "" && label != c.ModelKey {
+				label += " · " + c.ModelKey
+			}
+			job.Quote.ImageRoutes = append(job.Quote.ImageRoutes, bookImageRoute{ID: bookImageRouteID(c), Label: label, PriceLabel: option.PriceLabel})
+		}
+	}
 	for _, option := range choices {
 		choice := option.Choice
+		if req.ImageRoute != "" && bookImageRouteID(choice) != req.ImageRoute {
+			continue
+		}
 		spec, defaults, ok := s.dramaImageSpec(choice)
 		if !ok {
 			continue
@@ -139,6 +185,12 @@ func (s *Service) planBookJob(user string, d *bookDocument, req PictureBookActio
 		size := dramaImageRequestForSpec(spec, defaults, "1:1", "")
 		if size.Issue != "" {
 			continue
+		}
+		// 手选渠道可能同时列出比例和像素，却没有比例映射。报价和执行都用其明确声明的正方形像素值。
+		if req.ImageRoute != "" && size.Size == "1:1" && size.Resolution == "" && spec.ImageSize != nil &&
+			len(spec.ImageSize.Presets) == 0 && !spec.ImageSize.AllowCustom && slices.Contains(spec.Options["size"].Values, any("1024x1024")) {
+			size.Size = "1024x1024"
+			job.Quote.ImagePixels = size.Size
 		}
 		config := bookImageOptions(spec)
 		size.apply(config)
@@ -185,7 +237,13 @@ func (s *Service) planBookJob(user string, d *bookDocument, req PictureBookActio
 		prepared := &creationTaskPreparation{}
 		probe.creationPrepare = prepared
 		if _, err := s.CreateTask(user, probe); err != nil || prepared.Order == nil {
+			if req.ImageRoute != "" && err != nil {
+				return nil, err
+			}
 			continue
+		}
+		if selectImage {
+			job.Quote.ImageRoute = bookImageRouteID(choice)
 		}
 		job.ImageCost = prepared.Order.AmountMicrocredits
 		job.Quote.Amount += job.TextCost + job.ImageCost*int64(job.Quote.Images)
@@ -193,6 +251,9 @@ func (s *Service) planBookJob(user string, d *bookDocument, req PictureBookActio
 			return s.planBookCompletion(user, d, req.Production, job)
 		}
 		return job, nil
+	}
+	if req.ImageRoute != "" {
+		return nil, BadAuthRequest("所选插画渠道不可用或不支持方形参考图，请重新选择")
 	}
 	return nil, BadAuthRequest("暂无支持方形插画和参考图的已定价模型，请联系管理员")
 }
@@ -383,6 +444,9 @@ func bookTaskRequest(d *bookDocument, choice DramaModelChoice, mode, operation, 
 func (s *Service) bookImageTask(user string, d *bookDocument) (CreateTaskRequest, error) {
 	job := d.Job
 	size := s.dramaImageRequestFor(job.Image, "1:1", "")
+	if job.Quote.ImagePixels != "" {
+		size.Size = job.Quote.ImagePixels
+	}
 	if size.Issue != "" {
 		return CreateTaskRequest{}, BadAuthRequest("当前模型不支持绘本尺寸")
 	}
@@ -642,6 +706,9 @@ func (s *Service) advanceBook(ctx context.Context, asset model.Asset) error {
 	d.Spent += charged
 	if task.Status != model.TaskStatusSucceeded {
 		err = BadAuthRequest("本次生成未完成，请在任务中心查看原因")
+		if d.Stage == "drawing" && taskErrorHasStatus(task.Error, "503") && charged == 0 {
+			err = BadAuthRequest("插画服务暂时不可用，本张未扣费。已完成的内容已保留，可稍后再试或在续作时更换插画渠道。")
+		}
 	}
 	if err == nil && d.Stage == "narrating" {
 		err = s.applyBookSpeech(ctx, asset.UserID, &d, task)

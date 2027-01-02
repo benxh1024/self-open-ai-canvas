@@ -49,18 +49,28 @@ export function stretchSpeech<T extends ArrayBufferLike>(input: Float32Array<T>,
     return output;
 }
 
-// 部分合成录音在末尾静音之后夹有瞬时爆音。只处理最后 100ms 内、与正文
-// 至少间隔 160ms 静音且功率超过前文峰值 8 倍的孤立脉冲，避免影响正常尾音。
+// 合成录音末尾可能有爆音，或在长静音后留下比正文轻的瞬时咔嗒声。
+// 仅检查最后 100ms，较轻的脉冲要求更长的静音和更窄的峰，避免截短正常尾音。
 function trailingImpulse(powers: number[], loudest: number) {
     const start = powers.length - 10;
-    if (start <= 16 || powers.indexOf(loudest) < start) return;
-    const first = powers.findIndex((power, i) => i >= start && power >= loudest * 0.001);
-    for (let i = first - 16; i < first; i++) {
-        if (powers[i] >= loudest * 0.001) return;
-    }
+    if (start <= 16) return;
+    const floor = loudest * 0.001;
+    const first = powers.findIndex((power, i) => i >= start && power >= floor);
+    if (first < 0) return;
+    let previous = first - 1;
+    while (previous >= 0 && powers[previous] < floor) previous--;
+    const gap = first - previous - 1;
+    if (previous < 0 || gap < 16) return;
     let voice = 0;
-    for (let i = 0; i < first - 16; i++) voice = Math.max(voice, powers[i]);
-    if (voice && loudest > voice * 8) return first;
+    for (let i = 0; i <= previous; i++) voice = Math.max(voice, powers[i]);
+    const tail = powers.slice(first);
+    const peak = Math.max(...tail);
+    if (peak > voice * 8) return first;
+    const last = tail.findLastIndex((v) => v >= floor);
+    const peakFrames = tail.filter((v) => v >= peak * 0.25).length;
+    // 峰值落在帧边界时会分到两帧。只处理长静音后强于正文的极短爆音。
+    if (gap >= 30 && peak > voice && last < 5 && peakFrames <= 2) return first;
+    if (gap >= 24 && peak >= voice * 0.05 && last < 3 && peakFrames === 1) return first;
 }
 
 // 部分整页录音在约 20ms 处有短促的前导声，随后才是长静音和正文。

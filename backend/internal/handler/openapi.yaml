@@ -322,7 +322,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/PictureBookAction' }
       responses:
-        '200': { description: amount 为本次微积分上限，images 为插画张数，checks 为待检查图数，audioPages 为本次配音页数，audioSegments 为分段配音待制作片段数。narratePage 返回 speechLines，按制作顺序包含 line、实际合成 text 和单段上限 amount。整本组合报价包含 reviewAmount 和 audioAmount，auditionPage 是试听页码（封面 0）。remaining 为样张后插画或试听后配音的预计费用，不含在本次上限中。 }
+        '200': { description: finish 和 repair 返回 imageRoutes 候选及本次 imageRoute，手选渠道使用固定像素尺寸时返回 imagePixels。amount 为本次微积分上限，images 为插画张数，checks 为待检查图数，audioPages 为本次配音页数，audioSegments 为分段配音待制作片段数。narratePage 和 voiceSample 返回 speechLines，按制作顺序包含 line、实际合成 text 和单段上限 amount。整本组合报价包含 reviewAmount 和 audioAmount，auditionPage 是试听页码（封面 0）。remaining 为样张后插画或试听后配音的预计费用，不含在本次上限中。 }
         '409': { $ref: '#/components/responses/Error' }
   /picture-books/{id}/actions:
     parameters:
@@ -6726,7 +6726,7 @@ components:
       required: [action, revision]
       additionalProperties: false
       properties:
-        action: { type: string, enum: [sample, finish, redraw, edit, wordless, checked, restore, publish, rewrite, accept, dismiss, review, repair, keep, keepSelected, reopen, favorite, unfavorite, archive, unarchive, select, unselect, saveDialogue, saveReadingStyle, setLineStart, setLineStarts, keepTake, useTake, swapPageTake, narratePage, narrateBook], description: wordless 将内页改为无字页，checked 确认已核对插画。repair 按建议重画并复查一页，须先报价。keep 保留原图，reopen 重新查看。收藏、归档和亲子选书只带 action 和 revision，制作中不可整理。select 和 unselect 限未归档成书 }
+        action: { type: string, enum: [sample, voiceSample, finish, redraw, edit, wordless, checked, restore, publish, rewrite, accept, dismiss, review, repair, keep, keepSelected, reopen, favorite, unfavorite, archive, unarchive, select, unselect, saveDialogue, saveReadingStyle, setLineStart, setLineStarts, keepTake, useTake, swapPageTake, narratePage, narrateBook], description: edit 删除可唯一识别的完整一段时，如剩余段都已录制则保留其配音，删除末段允许上一段末尾中文逗号改句号。wordless 将内页改为无字页，checked 确认已核对插画。repair 按建议重画并复查一页，须先报价。keep 保留原图，reopen 重新查看。收藏、归档和亲子选书只带 action 和 revision，制作中不可整理。select 和 unselect 限未归档成书 }
         readingStyle:
           type: object
           description: 仅 saveReadingStyle 提交，免费保存全书目标语速及停顿，供新合成与原录音播放使用，语速单位为百分比
@@ -6742,6 +6742,8 @@ components:
               items: { type: integer, minimum: 80, maximum: 150 }
             pause: { type: string, enum: [short, natural, long], description: 自动段间停顿，省略时跟随风格，手动段前停顿优先 }
         multi: { type: boolean, description: narratePage 或 narrateBook 使用已保存的分句旁白或分角色配音 }
+        emphasizeEnding: { type: boolean, description: 仅限指定正文单段的 narratePage，不能同时传 splitAt。将合成文字末尾的句号换成感叹号，不修改正文。 }
+        replacePending: { type: boolean, description: 仅限 narratePage 重录一条待选录音。沿用原模式和旁白，分段正文须传 line，不可同时传 splitAt。成功后只替换待选录音，当前录音保留。 }
         splitAt: { type: array, minItems: 1, maxItems: 23, items: { type: integer, minimum: 1 }, description: 单人讲述按句修复。narratePage 携带 multi=true、line、原旁白音色及所选段内严格递增的整页 Unicode 码点分界位置。允许再次拆分修复中未录好的片段。报价不保存，确认后只制作拆出的新段。 }
         line: { type: integer, minimum: 0, maximum: 23, description: 分段正文页 narratePage 或已录片段 setLineStart、keepTake、useTake 使用，整页旁白和封面为 0。swapPageTake 只传正文页码，不传 line }
         starts:
@@ -6780,7 +6782,7 @@ components:
                     end: { type: integer, minimum: 1, description: 按 Unicode 码点计的结束偏移，不含该位置 }
                     speaker: { type: integer, minimum: 0, maximum: 12 }
                     pauseMs: { type: integer, minimum: 100, maximum: 2000, description: 本段之前的停顿毫秒数，仅非首段可设置，省略时自动安排 }
-        narratorId: { type: string, description: 仅 narratePage 或 narrateBook 必填。前者制作指定页，后者使用已有试听的同一音色补齐剩余页，跳过无字页。均须先报价。 }
+        narratorId: { type: string, description: 仅 narratePage 或 narrateBook 必填。前者制作指定页，插画未齐时仅可对有声样张传 page=1、multi=true、原旁白和已录 line 重做单段，不能拆分。后者使用已有试听的同一音色补齐剩余页，跳过无字页。均须先报价。 }
         pages:
           type: array
           description: 仅 keepSelected 必填，批量保留非 critical 且无适龄风险的建议页
@@ -6789,9 +6791,11 @@ components:
           uniqueItems: true
           items: { type: integer, minimum: 0, maximum: 12 }
         tone: { type: string, enum: [short, playful, bedtime, interactive], description: 仅 rewrite 必填 }
+        imageRoute: { type: string, description: finish 可用当前用户续作报价的 imageRoutes 中的 id，repair 只能沿用书稿已选的 imageRoute 或省略。指定后不会改走其他渠道。 }
+        coverOnly: { type: boolean, description: finish 仅生成缺少的封面，完成后停在书稿，不附带 production 或 pauseBeforePublish。 }
         production:
           type: object
-          description: 仅用于 finish。省略时只做图文。single 和 cast 必填 narratorId 与 style，cast 另需完整 dialogue，single 可传 solo=true 的 dialogue 使用分句旁白。read 不接受语音参数。
+          description: voiceSample 限首张插画完成后，page=1、audition=true，禁止 review 和 read，分工中后续页可留空。finish 省略此项只做图文，续配必须沿用样张分工和声音且关闭 audition，已录片段不再计费。single 和 cast 必填 narratorId 与 style，cast 另需 dialogue，single 可传 solo=true 的 dialogue 使用分句旁白。read 不接受语音参数。
           required: [mode]
           additionalProperties: false
           properties:

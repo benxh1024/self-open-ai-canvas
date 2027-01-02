@@ -44,6 +44,7 @@ export type DraftPage = ReadingPage & {
     notice?: string;
 };
 export type BookDraft = BookSummary & {
+    imageRoute?: string;
     speechNotes?: Record<string, SpeechNote>;
     pageTakes?: Record<string, { lines: DialogueLine[]; parts: BookAudio[] }>;
     plannedNarrator?: string;
@@ -63,11 +64,15 @@ export type BookDraft = BookSummary & {
 export type RewriteTone = "short" | "playful" | "bedtime" | "interactive";
 export type BookProduction = { review: boolean } & ({ mode: "read" } | { mode: "single" | "cast"; narratorId: string; audition: boolean; style: ReadingStyle; dialogue?: BookDialogue });
 export type BookAction = {
+    emphasizeEnding?: boolean;
+    imageRoute?: string;
+    coverOnly?: boolean;
     starts?: BookLineStart[];
     production?: BookProduction;
     startMs?: number;
     readingStyle?: ReadingStyle;
     line?: number;
+    replacePending?: boolean;
     splitAt?: number[];
     multi?: boolean;
     dialogue?: BookDialogue;
@@ -82,6 +87,7 @@ export type BookAction = {
         | "narratePage"
         | "narrateBook"
         | "sample"
+        | "voiceSample"
         | "finish"
         | "redraw"
         | "publish"
@@ -106,6 +112,9 @@ export type BookAction = {
     pauseBeforePublish?: boolean;
 };
 export type BookQuote = {
+    imageRoute?: string;
+    imagePixels?: string;
+    imageRoutes?: { id: string; label: string; priceLabel?: string }[];
     speechLines?: { line: number; text: string; amount: number }[];
     reviewAmount?: number;
     audioAmount?: number;

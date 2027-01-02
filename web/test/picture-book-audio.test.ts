@@ -86,6 +86,21 @@ test("去掉静音后孤立的句尾爆音，保留正常尾音、连续发声�
     expect(balanceSpeech(input.slice().fill(0.08, 5600, 7440), rate).samples.length).toBeGreaterThan(7400);
     expect(balanceSpeech(input.slice().fill(0, 0, 5600), rate).samples.length).toBeGreaterThan(0);
 });
+test("过滤正文后长静音中的窄脉冲，保留相连、分离的正常尾音和独立短音", () => {
+    const base = new Float32Array(rate).fill(0.12, 0, 5000);
+    const pulse = base.slice().fill(0.06, 7600, 7680).fill(0.015, 7680, 7760);
+    expect(balanceSpeech(pulse.slice(), rate).samples.length).toBe(balanceSpeech(base, rate).samples.length);
+    expect(balanceSpeech(pulse.slice().fill(0.06, 7600, 7920), rate).samples.length).toBeGreaterThan(7600);
+    expect(balanceSpeech(pulse.slice().fill(0.04, 5000, 6400), rate).samples.length).toBeGreaterThan(7600);
+    expect(balanceSpeech(pulse.slice().fill(0, 0, 5000), rate).samples.length).toBeGreaterThan(0);
+});
+test("仅过滤长静音后横跨两帧的强脉冲，保留三帧尾音和短停顿", () => {
+    const base = new Float32Array(rate).fill(0.1, 0, 4800);
+    const pulse = base.slice().fill(0.18, 7520, 7680).fill(0.04, 7680, 7760);
+    expect(balanceSpeech(pulse.slice(), rate).samples.length).toBe(balanceSpeech(base.slice(), rate).samples.length);
+    expect(balanceSpeech(pulse.slice().fill(0.18, 7680, 7760), rate).samples.length).toBeGreaterThan(7600);
+    expect(balanceSpeech(pulse.slice().fill(0.1, 4800, 5600), rate).samples.length).toBeGreaterThan(7600);
+});
 test("整页旁白只过滤开头孤立的弱前导声，保留语气词、连续起音、手动起点和短对白", () => {
     const signal = new Float32Array(rate * 2).fill(0.02, 160, 800).fill(0.12, 8000);
     const read = (text: string, start = 0) => styleSpeech(signal.slice(), rate, presetStyle("warm"), 0, 115, start, text).samples;

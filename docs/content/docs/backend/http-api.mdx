@@ -22,11 +22,12 @@ description: 信封、错误码与 OpenAPI
 ### 分角色配音
 
 - 角色只保存 `profile.voiceProfileId`。修改或移除声音时请回传角色列表的 `voiceVersionId`，首次从已有角色导入时使用其当前版本 ID。服务端在同一事务更新角色声音和绘本设定，基础版本冲突返回 409。旧角色的绘本音色匹配成功后，首次保存时转入统一声音档案。
-- 向 `POST /api/picture-books/:id/actions` 提交 `action=saveDialogue`、`revision`、`dialogue`，不传费用。分工的 `voices` 按旁白、书稿 roles 原顺序排列。每一页的 `pages[i]` 包含有序的 `{ end, speaker }`，speaker 是声音数组下标。end 是原文 Unicode 码点的结束偏移，不含该位置。封面以书名为原文，固定一段旁白。无字页空数组。正文每页 1–24 段，完整覆盖且不可另传文字。修改正文时，若本页分角色录音已配齐且能唯一确定只删去了一整段，保留其他段的分工、录音与播放起点，重新计算码点偏移，首段不保留段前停顿。其他文字变更清空该页分工和配音。
+- 向 `POST /api/picture-books/:id/actions` 提交 `action=saveDialogue`、`revision`、`dialogue`，不传费用。分工的 `voices` 按旁白、书稿 roles 原顺序排列。每一页的 `pages[i]` 包含有序的 `{ end, speaker }`，speaker 是声音数组下标。end 是原文 Unicode 码点的结束偏移，不含该位置。封面以书名为原文，固定一段旁白。无字页空数组。正文每页 1–24 段，完整覆盖且不可另传文字。修改正文时，若能唯一确定只删去一整段且其余各段均已录制，保留其余段的分工、录音与播放起点。删去末段时允许同时将上一段结尾的中文逗号改为句号。重新计算码点偏移，首段不保留段前停顿。其他文字变更清空该页分工和配音。
 - 单页及全书沿用下方报价和确认接口，另传 `multi=true`，`narratorId` 必须与已保存的旁白一致。报价中 `audioPages` 计页，`audioSegments` 和任务进度计段。重做完整页会重新合成该页，补齐时只对缺失片段报价。阅读清单用 `narration.parts[page.id]` 返回按顺序播放的片段数组。
 
+- 已有待选录音时，用 `narratePage` 再录一次。报价和提交都传 `replacePending=true`、原 `multi` 和 `narratorId`，分段正文必须指定 `line`，整页旁白和封面省略 `line`。不可同时拆分或批量重做。服务端核对修订号和目标待选状态，提交时再核对费用。成功只替换该段的 `other`，保留当前录音和待选状态。失败保留两条录音。
 - 分段正文页的 `narratePage` 可在报价和确认时同时传 `line`，从 0 起指定已保存的台词段。只发送、计费和制作该段。已有录音时生成备选，失败保留旧录音。省略时沿用整页操作。指定单段不能切换整套配音模式或旁白。
-- `narratePage` 返回的报价包含 `speechLines`，按实际制作顺序列出段号 `line`、合成文字 `text` 和单段上限 `amount`（微积分）。服务端从书稿原文派生合成文字，合并空白、移除独立引语的外层引号、将末尾冒号或逗号换成句号。不能提交改写文本，校对仍用原文。
+- `narratePage` 返回的报价包含 `speechLines`，按实际制作顺序列出段号 `line`、合成文字 `text` 和单段上限 `amount`（微积分）。服务端从书稿原文派生合成文字，合并空白、移除独立引语的外层引号、将末尾冒号或逗号换成句号。指定正文单段且不拆分时可传 `emphasizeEnding=true`，仅将合成文字末尾的中文句号换成感叹号。报价与提交传同一选项，书稿和校对仍用原文。不能提交改写文本。
 - 单人讲述修复已录正文段时，报价与确认均传 `multi=true`、`page`、`line`、原 `narratorId` 和 `splitAt`。整页旁白用 `line=0`。`splitAt` 为按整页 Unicode 码点计的严格递增分界位置，必须位于指定段内部，拆后每页不超过 24 段。报价只预演，提交时校验修订号及金额，仅为新段创建任务。旧分段与录音保存在 `pageTakes`，可通过 `swapPageTake` 恢复。按现有分段补齐时省略 `splitAt`。若该页已有 `pageTakes`，也可指定缺失段的 `line` 和新的 `splitAt` 继续拆短。拆分空缺段会保留原备份和其他段的录音。
 - `setLineStarts` 使用 `revision` 和非空的 `starts` 数组一次免费调整多段录音。每项均需 `page`、`line` 和正整数 `startMs`，页和段从 0 开始，起点须小于原录音时长。只允许当前书稿中未设置起点且没有待选择备选的录音。同一段不能重复提交。仅使用动作接口，禁止报价或提交 `maxCost`。任何一项失败都不写入，成功只增加一次修订号，不发布、不扣费。恢复从头播放用单段操作。
 - `setLineStart` 通过 `revision`、`page`、`line` 和 `startMs` 免费设置已录片段的播放起点。封面页码为 0，整页旁白段序固定为 0，分句旁白和分角色段序从 0 开始。毫秒数须非负且小于原录音时长，传 0 恢复从头播放。只改变书稿，重新发布后生效。此操作不传 `multi`、`maxCost` 或 `narratorId`。
@@ -71,7 +72,7 @@ description: 信封、错误码与 OpenAPI
 | `POST /api/picture-books` | 提交 `story`、`style`（watercolor、crayon 或 clay）、`count`（8 或 12），可选 `nickname` 和 `original`。只建草稿。 |
 | `GET /api/picture-books/:id` | 返回草稿、`revision`、制作步骤、当前页、已结算用量 `spent` 和可能的错误。 |
 | `POST /api/picture-books/:id/copies` | 只复制本人当前空闲书稿，带 `revision` 和 `mode`。已有分镜可用 `copy` 复制图文，或 `restyle` 指定不同的 `style` 并清空插画，用第 1 页 `redraw` 报价制作样张。`replan` 传新 `story` 和可选 `original` 重新建稿，系列故事不允许保留原文。三种方式均返回新书稿，不自动生成或计费。 |
-| `POST /api/picture-books/:id/quote` | 请求带 `revision` 和 `action`（sample、finish、redraw、rewrite、review、repair）。重画指定 `page`，仅 redraw 可带 `text`。返回生成图数 `images`、检查图数 `checks`（检查时）、本次上限 `amount` 和样张后的预计费用 `remaining`，金额均以微积分计。 |
+| `POST /api/picture-books/:id/quote` | 请求带 `revision` 和 `action`（sample、voiceSample、finish、redraw、rewrite、review、repair、narratePage、narrateBook）。重画指定 `page`，仅 redraw 可带 `text`。返回生成图数 `images`、检查图数 `checks`（检查时）、本次上限 `amount` 和样张后的预计费用 `remaining`，金额均以微积分计。 |
 | `POST /api/picture-books/:id/actions` | 生成时带相同参数及 `maxCost=amount`。另支持 edit（替换正文或书名）、restore（切换上一张图）和 publish（将完整修改存为新版本）。封面为 0，内页从 1 开始。制作中、版本或费用变化返回 409。 |
 | `GET /api/picture-books/:id/read` | 仅返回入库时固定的书名、版本、语言与有序页面，首项为封面。页面独立保存文字和资源键，图片仍走授权资源接口。未入库或无权读取返回 404。 |
 | `PUT /api/picture-books/:id/progress` | 提交当前成书 `version`、稳定页标识 `pageId` 和可选 `finished`。仅最后一页可标记读完。未知页面返回 400，版本变化返回 409。成功返回进度，含从 0 开始的 `page` 和服务端时间 `readAt`。 |
@@ -90,6 +91,10 @@ description: 信封、错误码与 OpenAPI
 
 - `rewrite` 提交正文页 `page` 和 `tone`（short、playful、bedtime、interactive）。完成后页面出现 `proposal`。以 `accept` 或 `dismiss` 和相同页码采纳或放弃，均无需报价。
 - `wordless` 显式清空内页正文和候选，阅读清单以 `wordless=true` 标记。改回非空正文用 `edit`。修改文字后本页及相邻已有图的页标记 `checkImage`，切换上一张仅标记本页。传 `checked` 和页码确认已看过，不生成 AI 检查结果。
+- `voiceSample` 仅用于未发布、只有第 1 页有插画且该页有正文的安全书稿。报价传 `page=1`、`revision` 和 `production`，模式为 `single` 或 `cast`，`audition=true`，禁止图文检查。分句或多角色时，`dialogue.pages` 仍按页对齐，封面和第 1 页须有分工，其余页可为 null。报价包含 `speechLines`、`audioAmount`、`auditionPage=1`。确认时加 `maxCost`，按 `narratePage` 执行，完成停在样张。
+- 有声样张已有分段录音时，可在插画未齐前用 `narratePage` 重录。传 `page=1`、`multi=true`、已录段 `line` 与原 `narratorId`，不允许 `splitAt` 或另传分工。复用原音色与台词，完成后新录音作为备选，仍停在样张。整页旁白样张已有待选录音时，也可用 `replacePending=true` 按原模式重录这一条。
+- 样张续作前须处理待选录音与校对差异。`finish` 续配使用相同旁白、首页分工与对应声音，补全后续分工，传 `audition=false`。仅对缺少的片段报价和执行。仅续画时保留书稿录音，成书仅收录完整配音。
+- `finish` 和 `repair` 报价返回 `imageRoutes`（候选 id、label 和 priceLabel）与当前 `imageRoute`。指定 `imageRoute` 时服务端从当前用户可用目录匹配，按参考图、尺寸与计价配置重新预检，只使用所选项。若比例没有映射，同时明确列出了正方形固定像素尺寸 1024×1024，可按该尺寸预检，报价以 `imagePixels` 标明，提交沿用此尺寸。`repair` 只允许指定书稿已保存的 `imageRoute`，复查仍走图文检查模型。省略 `imageRoute` 时自动选择。缺封面的未发布书稿可传 `coverOnly=true`，此时不传 `production`，不启用 `pauseBeforePublish`，只生成封面，保留原书稿与配音，不自动入库。
 - `finish` 可附带 `production`。省略时只生成插画。模式 `mode=read` 只制作图文，`single` 使用一个旁白，`cast` 另需提交完整 `dialogue`。有声模式需提交 `narratorId`、`style`（同 `readingStyle`）。`audition=true` 只授权首个有字正文页，全部无字时使用封面。关闭试听时本次授权包含整书配音。可加 `review=true`，在插画后检查待查页。
 - 合并报价的 `amount` 包含本次插画、检查 `reviewAmount` 和配音 `audioAmount`。试听页下标见 `auditionPage`，缺省为封面。`remaining` 只表示试听后剩余配音的预估费用，不属于此次授权。未生成插画的检查预估用已确认样张作为单图参考，执行仅使用各页实际图片，超过上限暂停。
 - `pauseBeforePublish=true` 在已授权制作完成后暂停入库。图文待核对时先停下，不自动合成。书稿 `plannedNarrator` 保留待用旁白，实际配音成功后以录音信息为准。续作须重新确认费用。组合任务的 `work.combined=true`，`done/total` 以插画、检查、配音任务合计，配音阶段的预算只对应配音。

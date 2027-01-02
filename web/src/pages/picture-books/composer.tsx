@@ -205,7 +205,7 @@ export function NewBook({ user }: { user: string }) {
             </div>
             <fieldset disabled={cache === "loading" || create.isPending}>
                 <div className="pb-opening">
-                    <small>亲子共读 · 3–6 岁　写故事 → 看样张 → 一起读</small>
+                    <small>亲子共读 · 3–6 岁　写故事 → 看样张、选配音 → 一起读</small>
                     <h1>今天想给孩子讲什么故事？</h1>
                 </div>
                 <div className="pb-manuscript">

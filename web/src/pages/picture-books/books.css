@@ -452,6 +452,14 @@
     justify-items: start;
     gap: 14px;
 }
+.pb-sample-voice {
+    display: grid;
+    gap: 10px;
+    width: 100%;
+    min-width: 0;
+    padding-block: 12px;
+    border-block: 1px solid var(--border);
+}
 .pb-decision small {
     display: flex;
     flex-wrap: wrap;
@@ -678,7 +686,8 @@
 }
 .pb-completion-modes {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
     gap: 8px;
 }
 .pb-completion-modes button {
@@ -1038,7 +1047,7 @@
 .pb-quality-actions:empty {
     display: none;
 }
-.pb-speech-body > .pb-listen {
+:is(.pb-speech-body, .pb-sample-voice) > .pb-listen {
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
@@ -1046,7 +1055,7 @@
     justify-content: space-between;
     padding: 8px 12px;
 }
-.pb-speech-body > .pb-listen button {
+:is(.pb-speech-body, .pb-sample-voice) > .pb-listen button {
     padding: 6px 10px;
     color: var(--primary);
     border-radius: var(--radius-md);
@@ -1435,6 +1444,12 @@
         order: -1;
         flex-basis: 100%;
         text-align: center;
+    }
+    .pb-sample-voice > .pb-listen {
+        justify-content: flex-start;
+    }
+    .pb-sample-voice > .pb-listen > small {
+        flex-basis: 100%;
     }
     .pb-root .pb-listen button {
         padding-inline: 8px;
