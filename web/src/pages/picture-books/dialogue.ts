@@ -59,9 +59,73 @@ export function splitDialogue(text: string, names: string[]): DialogueLine[] {
     });
 }
 
+// 以码点计数，优先在句末、引语前断开，短语气词和右引号留在相邻的句子里。
+export function splitNarration(text: string, commaThreshold = 16): DialogueLine[] {
+    const chars = Array.from(text);
+    const lines: DialogueLine[] = [];
+    const content = chars.map((c) => /[\p{L}\p{N}]/u.test(c));
+    let left = content.filter(Boolean).length;
+    let count = 0;
+    let closing = "";
+    const quotes: Record<string, string> = { "“": "”", "「": "」", "『": "』", '"': '"' };
+    for (let i = 0; i < chars.length && lines.length < 23; i++) {
+        const c = chars[i];
+        if (content[i]) {
+            count++;
+            left--;
+        }
+        if (closing) {
+            if (c !== closing) continue;
+            closing = "";
+            // 引号内的拟声词、称谓与后面的叙述连读。
+            if (i + 1 < chars.length && !/[。！？!?；;…\n“「『"]/u.test(chars[i + 1]) && !/[。！？!?…]/u.test(chars[i - 1])) continue;
+        } else if (quotes[c]) {
+            closing = quotes[c];
+            // 保留引语前的提示词，允许冒号后有空格或换行。
+            const before = chars
+                .slice(lines.at(-1)?.end ?? 0, i)
+                .join("")
+                .trimEnd();
+            const end = chars.indexOf(closing, i + 1);
+            if (count >= 5 && left >= 5 && end > i && /(?:[：:]|[说问喊答道叫][，,]?)$/u.test(before) && content.slice(i + 1, end).filter(Boolean).length >= 5) {
+                lines.push({ end: i, speaker: 0 });
+                count = 0;
+            }
+            continue;
+        }
+        if (count < 5 || left < 5) continue;
+        if (/[。！？!?；;…\n”」』"]/u.test(c) || (count >= commaThreshold && /[，,]/u.test(c))) {
+            const next = chars.slice(i + 1).join("");
+            if (/^\s*[\p{L}\p{N}]{1,4}[：:]\s*[“「『"]/u.test(next) || (/\n/u.test(c) && /[：:]\s*$/u.test(chars.slice(0, i).join("")))) continue;
+            while (i + 1 < chars.length && /[。！？!?；;…，,\s”」』]/u.test(chars[i + 1])) i++;
+            lines.push({ end: i + 1, speaker: 0 });
+            count = 0;
+        }
+    }
+    if (chars.length) lines.push({ end: chars.length, speaker: 0 });
+    return lines;
+}
+
+export function soloDialogue(book: BookDraft, narrator: string, splitPage?: number): BookDialogue {
+    const saved = book.dialogue?.solo ? book.dialogue : undefined;
+    return {
+        solo: true,
+        voices: [saved?.voices[0] ?? narrator],
+        pages: book.pages.map((p, i) => {
+            if (p.wordless) return [];
+            if (!i) return [{ speaker: 0, end: Array.from(book.title).length }];
+            if (i !== splitPage) {
+                if (saved?.pages[i]?.length) return saved.pages[i];
+                if (book.narration?.clips[p.id]?.storageKey) return [{ speaker: 0, end: Array.from(p.text).length }];
+            }
+            return splitNarration(p.text);
+        }),
+    };
+}
+
 export function dialogueFor(book: BookDraft, voices: BookNarrator[]): BookDialogue {
     const names = book.roles?.map((r) => r.name) ?? [];
-    const saved = book.dialogue;
+    const saved = book.dialogue?.solo ? undefined : book.dialogue;
     const lead = book.narration?.narrator.id;
     const narrator = voices.find((v) => v.id === lead) ?? voices.find((v) => !v.managed);
     return {

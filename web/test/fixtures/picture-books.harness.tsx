@@ -52,6 +52,10 @@ class TestAudioContext {
         return audioTime;
     }
     sampleRate = 8000;
+    state = "running";
+    createGain() {
+        return { connect: mock(), disconnect: mock(), gain: { setValueAtTime: mock(), linearRampToValueAtTime: mock() } };
+    }
     resume = mock(async () => {});
     suspend = mock(async () => {});
     close = mock(async () => {});
@@ -64,7 +68,7 @@ class TestAudioContext {
         return { numberOfChannels: 1, getChannelData: () => new Float32Array(800).fill(0.02) };
     }
     createBuffer(_: number, length: number) {
-        return { length, copyToChannel: mock() };
+        return { length, duration: length / this.sampleRate, copyToChannel: mock() };
     }
 }
 Object.defineProperty(dom, "AudioContext", { value: TestAudioContext, configurable: true });
@@ -141,6 +145,7 @@ mock.module("@/services/api/projects", () => ({
     listVoiceProfiles: async () => ({ profiles: [{ id: "voice", name: "松果", language: "zh-CN" }] }),
 }));
 mock.module("@/services/api/picture-books", () => ({
+    checkBookSpeech: async (id: string, _revision: number, _page: number, line: number) => (id === "lineSample" ? { available: true, text: line === 0 ? "滴" : "另外一句话", issue: line === 0 ? undefined : "可能多读" } : { available: false }),
     listBookNarrators: async () => voiceOptions,
     listRoles: async () => libraryRoles,
     setRoleEnabled: async (r: RoleCard, enabled: boolean) => ({ ...r, disabled: !enabled, revision: r.revision + 1 }),
@@ -222,7 +227,14 @@ mock.module("@/services/api/picture-books", () => ({
                         : repairDraft,
     quoteBook: async (_: string, action: BookAction) => {
         quotes.push(action);
-        if (action.action === "narrateBook" || action.action === "narratePage") return { amount: action.action === "narrateBook" ? 800000 : 100000, audioPages: action.action === "narrateBook" ? 8 : 1, images: 0, remaining: 0 };
+        if (action.action === "narrateBook" || action.action === "narratePage")
+            return {
+                speechLines: action.action === "narratePage" ? [{ line: action.line ?? 0, text: action.line === 1 ? "答" : "滴答", amount: 100000 }] : undefined,
+                amount: action.action === "narrateBook" ? 800000 : 100000,
+                audioPages: action.action === "narrateBook" ? 8 : 1,
+                images: 0,
+                remaining: 0,
+            };
         if (action.action === "finish") {
             const plan = action.production;
             const audio = plan && plan.mode !== "read" ? (plan.audition ? 1 : 9) : 0;
@@ -451,7 +463,7 @@ test("选择灵感要先确认，样张显示真实续作费用，书稿可免�
             await act(async () => {
                 await Bun.sleep(35);
             });
-        expect(quotes.at(-1)?.production).toMatchObject({ mode: "single", audition: true, narratorId: narrator.id, review: false });
+        expect(quotes.at(-1)?.production).toMatchObject({ mode: "single", audition: true, narratorId: narrator.id, review: false, dialogue: { solo: true, voices: [narrator.id] } });
         expect(document.querySelector(".pb-completion-bill")?.textContent).toContain("本次最多 32.1 积分");
         expect(document.querySelector(".pb-completion-bill")?.textContent).toContain("其余配音预计 0.8 积分");
         await click(".pb-completion input[type=checkbox]");
@@ -877,6 +889,15 @@ test("AI 旁白先看试听报价，整书仅确认剩余页，未配置时仍�
         await click("试听本页");
         expect(audioReads.at(-1)).toBe("resource:sample");
         await click("停止");
+        await click("检查全书配音");
+        await settle();
+        expect(host.querySelector(".pb-speech-check")?.textContent).toContain("台词尚未核对");
+        rejectAudio = true;
+        await click("检查全书配音");
+        await settle();
+        expect(host.querySelector(".pb-check-row")?.textContent).toContain("无法读取或解码录音");
+        expect(host.querySelector(".pb-check-row")?.textContent).toContain("台词未核对");
+        rejectAudio = false;
         await click("制作剩余8页");
         expect(document.querySelector(".pb-quote")?.textContent).toContain("0.8 积分");
         expect(submitted.length).toBe(before);
@@ -886,7 +907,16 @@ test("AI 旁白先看试听报价，整书仅确认剩余页，未配置时仍�
         await render("lineSample");
         await click("AI旁白");
         await settle();
-        await act(async () => host.querySelectorAll<HTMLButtonElement>('button[aria-label$="重做本句报价"]')[1].click());
+        await click("检查全书配音");
+        await settle();
+        expect(host.querySelector(".pb-check-row")?.textContent).toContain("原文　答");
+        expect(host.querySelector(".pb-check-row")?.textContent).toContain("另外一句话");
+        await click("估算优先复听的1段重录费用");
+        expect(host.textContent).toContain("重录上限合计 0.1 积分");
+        expect(submitted.length).toBe(before + 1);
+        await click("复听");
+        expect(audioReads.at(-1)).toBe("resource:second");
+        await act(async () => host.querySelector<HTMLButtonElement>('.pb-check-row button[aria-label$="重做报价"]')!.click());
         await settle();
         expect(document.querySelector(".pb-quote blockquote")?.textContent).toBe("答");
         expect(document.querySelector(".pb-quote")?.textContent).toContain("圆圆");
@@ -957,14 +987,16 @@ test("分角色分段、合并、免费保存后才能发起多段试听报价",
     const client = new QueryClient();
     const save = mock((script: NonNullable<BookDraft["dialogue"]>) => script);
     const saveStyle = mock(() => {});
+    const chooseTake = mock(() => {});
     const saveStart = mock(() => {});
+    const saveStarts = mock((_starts: NonNullable<BookAction["starts"]>, _done: () => void) => {});
     const quote = mock(() => {});
     const book = { ...published, roles: libraryRoles.map((r) => r.profile), pages: published.pages.map((p, i) => (i === 1 ? { ...p, text: "圆圆说：“好呀！”" } : p)) };
     const render = async (value: BookDraft) => {
         await act(async () =>
             root.render(
                 <QueryClientProvider client={client}>
-                    <SpeechStudio book={value} user="owner" disabled={false} save={save} saveStyle={saveStyle} saveStart={saveStart} quote={quote} />
+                    <SpeechStudio selectTake={chooseTake} book={value} user="owner" disabled={false} save={save} saveStyle={saveStyle} saveStart={saveStart} saveStarts={saveStarts} quote={quote} />
                 </QueryClientProvider>,
             ),
         );
@@ -982,6 +1014,10 @@ test("分角色分段、合并、免费保存后才能发起多段试听报价",
         await act(async () => {
             await Bun.sleep(40);
         });
+        expect(button("简单模式").getAttribute("aria-pressed")).toBe("true");
+        expect(button("分角色配音")).toBeUndefined();
+        expect(host.querySelector('[aria-label="旁白语速"]')).toBeNull();
+        await click("专业模式");
         await click("分角色配音");
         expect(host.querySelectorAll(".pb-utterance")).toHaveLength(2);
         expect(host.querySelectorAll(".pb-utterance")[1].textContent).toContain("圆圆");
@@ -1045,6 +1081,100 @@ test("分角色分段、合并、免费保存后才能发起多段试听报价",
         await click("重做本句报价");
         expect(quote).toHaveBeenLastCalledWith({ action: "narratePage", narratorId: narrator.id, page: 1, multi: true, line: 0 });
         expect(host.textContent).toContain("段前停顿");
+        const sampled = {
+            ...book,
+            revision: book.revision + 3,
+            pages: book.pages.map((p, i) => (i === 1 ? { ...p, text: "小车到了山谷。小熊举起提灯。" } : p)),
+            narration: { narrator, clips: { "1": { storageKey: "resource:original" }, "2": { storageKey: "resource:keep" } } },
+        };
+        await render(sampled);
+        await click("分句旁白");
+        await click("保存旁白分句");
+        const solo = save.mock.calls.at(-1)![0];
+        expect(solo.solo).toBe(true);
+        expect(solo.voices).toEqual([narrator.id]);
+        expect(solo.pages[1]).toEqual([
+            { speaker: 0, end: 7 },
+            { speaker: 0, end: 14 },
+        ]);
+        expect(solo.pages[2]).toHaveLength(1);
+        const track = { narrator, clips: {}, parts: { "1": [{ storageKey: "resource:first" }, { storageKey: "resource:second" }] } };
+        await render({
+            ...sampled,
+            revision: book.revision + 4,
+            dialogue: solo,
+            narration: track,
+            speechNotes: { "resource:second": { pending: true, other: { storageKey: "resource:new" } }, "resource:new": { status: "different", issue: "可能漏读", text: "小熊" } },
+        });
+        expect(host.textContent).toContain("待复听 1 段");
+        await click("简单模式");
+        expect(host.textContent).toContain("待复听 1 段");
+        expect(button("试听新录音")).toBeTruthy();
+        await click("专业模式");
+        await click("试听当前录音");
+        expect(audioReads.at(-1)).toBe("resource:second");
+        await click("试听新录音");
+        expect(audioReads.at(-1)).toBe("resource:new");
+        expect(chooseTake).not.toHaveBeenCalled();
+        await click("采用新录音");
+        expect(chooseTake).toHaveBeenCalledWith({ action: "useTake", page: 1, line: 1 });
+        await click("保留当前");
+        expect(chooseTake).toHaveBeenCalledWith({ action: "keepTake", page: 1, line: 1 });
+        await render({ ...sampled, revision: book.revision + 5, dialogue: solo, narration: track, speechNotes: { "resource:second": { status: "different", issue: "可能漏读", text: "小熊" } } });
+        await click("单句重做报价");
+        expect(quote).toHaveBeenLastCalledWith({ action: "narratePage", page: 1, line: 1, multi: true, narratorId: narrator.id });
+        await click("复听无误");
+        expect(chooseTake).toHaveBeenCalledTimes(3);
+        await render({ ...sampled, revision: book.revision + 6, speechNotes: { "resource:original": { pending: true, other: { storageKey: "resource:failed" } } } });
+        await click("单旁白");
+        await click("按句修复报价");
+        expect(quote).toHaveBeenLastCalledWith({ action: "narratePage", narratorId: narrator.id, page: 1, line: 0, multi: true, splitAt: [7] });
+        expect(chooseTake).toHaveBeenCalledTimes(3);
+        await render({ ...sampled, revision: book.revision + 7, dialogue: solo, narration: track });
+        await click("分句旁白");
+        const decoder = spyOn(TestAudioContext.prototype, "decodeAudioData").mockImplementation(async () => ({
+            numberOfChannels: 1,
+            getChannelData: () => new Float32Array(24000).fill(0.02, 160, 880).fill(0.12, 8000, 16000),
+        }));
+        try {
+            const checkBook = { ...sampled, revision: book.revision + 6, dialogue: solo, narration: track };
+            await render(checkBook);
+            await click("简单模式");
+            expect(host.querySelector(".pb-utterance")).toBeNull();
+            await click("一键优化全书");
+            expect(host.querySelector(".pb-quality-summary")?.textContent).toContain("免费优化 2");
+            expect(host.textContent).toContain("配音质量报告");
+            expect(button("免费应用起点")).toBeUndefined();
+            await click("停止复听");
+            expect(button("确认免费应用2段").disabled).toBe(true);
+            expect(saveStarts).not.toHaveBeenCalled();
+            await click("专业模式");
+            expect(button("免费应用起点").disabled).toBe(true);
+            await click("预览免费优化");
+            await act(async () => sources.at(-1)!.onended!());
+            expect(audioReads.at(-1)).toBe("resource:second");
+            await act(async () => sources.at(-1)!.onended!());
+            expect(button("免费应用起点").disabled).toBe(false);
+            await click("确认免费应用2段");
+            expect(saveStarts).toHaveBeenCalledTimes(1);
+            expect(saveStarts.mock.calls[0][0]).toEqual([
+                { page: 1, line: 0, startMs: 820 },
+                { page: 1, line: 1, startMs: 820 },
+            ]);
+            await act(async () => saveStarts.mock.calls[0][1]());
+            expect(host.textContent).toContain("已免费优化 2 段");
+            await click("免费应用起点");
+            expect(saveStart).toHaveBeenLastCalledWith(1, 0, 820);
+            const parts = { "1": [{ ...track.parts[1][0], startMs: 820 }, track.parts[1][1]] };
+            await render({ ...checkBook, revision: checkBook.revision + 1, narration: { ...track, parts } });
+            expect(button("补查1段")).toBeTruthy();
+            const reads = audioReads.length;
+            await click("补查1段");
+            expect(audioReads.slice(reads)).toEqual(["resource:first"]);
+            expect(host.querySelector(".pb-quality-summary")?.textContent).toContain("免费优化 1");
+        } finally {
+            decoder.mockRestore();
+        }
     } finally {
         voiceOptions = [narrator];
         await act(async () => root.unmount());
@@ -1081,12 +1211,15 @@ test("已保存的旁白按页播放，暂停、重听、切页、加载失败�
         expect(sources[0].start).toHaveBeenCalledTimes(1);
         const old = sources[0].onended!;
         await click("重听");
+        expect(sources[0].stop).toHaveBeenCalledWith(0.012);
         await act(async () => old());
         expect(sources).toHaveLength(2);
         await act(async () => sources[1].onended!());
         expect(audioReads.at(-1)).toBe("resource:audio1");
+        expect(sources[2].start.mock.calls[0][0]).toBeCloseTo(0.95, 5);
         await click("下一页");
         expect(sources[2].stop).toHaveBeenCalled();
+        expect(sources[2].onended).toBeNull();
         rejectAudio = true;
         await click("听故事");
         rejectAudio = false;
@@ -1104,8 +1237,11 @@ test("已保存的旁白按页播放，暂停、重听、切页、加载失败�
         await act(async () => sources[4].onended!());
         expect(audioReads.slice(-2)).toEqual(["resource:audio1", "resource:answer"]);
         expect(sources[5].buffer?.length).toBe(800 + 2800 + 800);
+        audioTime = 1.72;
         await act(async () => sources[5].onended!());
         expect(audioReads.at(-1)).toBe("resource:audio2");
+        expect(sources[6].start.mock.calls[0][0]).toBeCloseTo(0.95 + 0.55 + 0.62, 5);
+        audioTime = 0;
         expect([quotes.length, submitted.length]).toEqual(before);
     } finally {
         await act(async () => root.unmount());
@@ -1193,6 +1329,11 @@ test("阅读倍速实时保留进度与暂停状态，跨页沿用且按用户�
         await act(async () => sources.at(-1)!.onended!());
         expect(audioReads).toHaveLength(before + 1);
         expect(sources.at(-1)!.buffer?.length).toBe(400);
+        const scheduled = sources.at(-1)!.start.mock.calls[0][0];
+        expect(scheduled).toBeCloseTo(0.025 + 0.05 + 0.85 / 2, 5);
+        await rate("1.5");
+        expect(sources.at(-1)!.start).toHaveBeenCalledWith(scheduled, 0);
+        await rate("2");
         await render("test-b");
         expect(picker().value).toBe("1");
         await render("test-a");

@@ -33,8 +33,10 @@ type PictureBookIdea struct {
 type PictureBookAction struct {
 	Production         *bookProduction   `json:"production,omitempty"`
 	ReadingStyle       *bookReadingStyle `json:"readingStyle,omitempty"`
+	SplitAt            []int             `json:"splitAt,omitempty"`
 	Line               *int              `json:"line,omitempty"`
 	StartMs            *int64            `json:"startMs,omitempty"`
+	Starts             []bookLineStart   `json:"starts,omitempty"`
 	Dialogue           *bookDialogue     `json:"dialogue,omitempty"`
 	Multi              bool              `json:"multi,omitempty"`
 	NarratorID         string            `json:"narratorId,omitempty"`
@@ -95,28 +97,30 @@ type bookWork struct {
 }
 
 type PictureBook struct {
-	PlannedNarrator string            `json:"plannedNarrator,omitempty"`
-	ReadingStyle    *bookReadingStyle `json:"readingStyle,omitempty"`
-	Dialogue        *bookDialogue     `json:"dialogue,omitempty"`
-	Narration       *bookNarration    `json:"narration,omitempty"`
-	Family          bool              `json:"family,omitempty"`
-	Archived        bool              `json:"archived,omitempty"`
-	PublishedHold   bool              `json:"publishedHold,omitempty"`
-	Work            *bookWork         `json:"work,omitempty"`
-	ID              string            `json:"id"`
-	Revision        int               `json:"revision"`
-	Version         int               `json:"version"`
-	Idea            PictureBookIdea   `json:"idea"`
-	Title           string            `json:"title"`
-	Character       string            `json:"character"`
-	Profiles        []RoleProfile     `json:"profiles,omitempty"`
-	Roles           []bookRole        `json:"roles,omitempty"`
-	Pages           []bookPage        `json:"pages"` // 封面下标为 0，内页下标与阅读页码相同。
-	Stage           string            `json:"stage"`
-	Page            int               `json:"page"`
-	Error           string            `json:"error,omitempty"`
-	Dirty           bool              `json:"dirty"`
-	Spent           int64             `json:"spent"`
+	SpeechNotes     map[string]*bookSpeechNote `json:"speechNotes,omitempty"`
+	PageTakes       map[string]bookPageTake    `json:"pageTakes,omitempty"`
+	PlannedNarrator string                     `json:"plannedNarrator,omitempty"`
+	ReadingStyle    *bookReadingStyle          `json:"readingStyle,omitempty"`
+	Dialogue        *bookDialogue              `json:"dialogue,omitempty"`
+	Narration       *bookNarration             `json:"narration,omitempty"`
+	Family          bool                       `json:"family,omitempty"`
+	Archived        bool                       `json:"archived,omitempty"`
+	PublishedHold   bool                       `json:"publishedHold,omitempty"`
+	Work            *bookWork                  `json:"work,omitempty"`
+	ID              string                     `json:"id"`
+	Revision        int                        `json:"revision"`
+	Version         int                        `json:"version"`
+	Idea            PictureBookIdea            `json:"idea"`
+	Title           string                     `json:"title"`
+	Character       string                     `json:"character"`
+	Profiles        []RoleProfile              `json:"profiles,omitempty"`
+	Roles           []bookRole                 `json:"roles,omitempty"`
+	Pages           []bookPage                 `json:"pages"` // 封面下标为 0，内页下标与阅读页码相同。
+	Stage           string                     `json:"stage"`
+	Page            int                        `json:"page"`
+	Error           string                     `json:"error,omitempty"`
+	Dirty           bool                       `json:"dirty"`
+	Spent           int64                      `json:"spent"`
 }
 
 type bookDocument struct {
@@ -356,8 +360,15 @@ func (s *Service) ApplyPictureBookAction(user, id string, req PictureBookAction,
 	if (req.Action == "setLineStart") != (req.StartMs != nil) {
 		return nil, BadAuthRequest("请单独保存播放起点")
 	}
-	if req.Line != nil && (req.Page == 0 || req.Action != "setLineStart" && (req.Action != "narratePage" || !req.Multi)) {
-		return nil, BadAuthRequest("只有分角色配音的正文页可以指定单段")
+	if (req.Action == "setLineStarts") != (req.Starts != nil) {
+		return nil, BadAuthRequest("请单独提交批量优化的起点")
+	}
+	if req.SplitAt != nil && (req.Action != "narratePage" || !req.Multi || req.Page == 0 || req.Line == nil || len(req.SplitAt) == 0) {
+		return nil, BadAuthRequest("按句修复须指定已录旁白和拆分位置")
+	}
+	takeAction := req.Action == "keepTake" || req.Action == "useTake"
+	if req.Line != nil && !takeAction && req.Action != "setLineStart" && (req.Page == 0 || req.Action != "narratePage" || !req.Multi) {
+		return nil, BadAuthRequest("只有分段配音的正文页可以指定单段")
 	}
 	if (req.Action == "saveDialogue") != (req.Dialogue != nil) || req.Multi && !speech {
 		return nil, BadAuthRequest("请核对分角色配音操作")
@@ -383,11 +394,27 @@ func (s *Service) ApplyPictureBookAction(user, id string, req PictureBookAction,
 	}
 	publish := false
 	switch req.Action {
-	case "setLineStart":
-		if quote || req.MaxCost != nil || req.Line == nil {
-			return nil, BadAuthRequest("请指定台词段，免费保存播放起点")
+	case "keepTake", "useTake", "swapPageTake":
+		if quote || req.MaxCost != nil || takeAction != (req.Line != nil) {
+			return nil, BadAuthRequest("选择录音无需报价，请核对页码和台词段")
 		}
-		if err = d.setLineStart(req.Page, *req.Line, *req.StartMs); err != nil {
+		if takeAction {
+			err = d.chooseTake(req.Page, *req.Line, req.Action == "useTake")
+		} else {
+			err = d.swapPageTake(req.Page)
+		}
+		if err != nil {
+			return nil, err
+		}
+	case "setLineStart", "setLineStarts":
+		batch := req.Action == "setLineStarts"
+		if quote || req.MaxCost != nil || batch && req.Page != 0 {
+			return nil, BadAuthRequest("请按录音分段免费保存播放起点")
+		}
+		if !batch {
+			req.Starts = []bookLineStart{{Page: &req.Page, Line: req.Line, StartMs: *req.StartMs}}
+		}
+		if err = d.setLineStarts(req.Starts, batch); err != nil {
 			return nil, err
 		}
 	case "saveReadingStyle":
@@ -525,6 +552,12 @@ func (s *Service) ApplyPictureBookAction(user, id string, req PictureBookAction,
 			return nil, err
 		}
 		if quote {
+			if req.Action == "narratePage" {
+				for _, step := range plan.Speech.Steps {
+					input, _ := plan.Speech.task(d, step)
+					plan.Quote.SpeechLines = append(plan.Quote.SpeechLines, bookSpeechLineQuote{Line: step.Line, Text: input.Prompt, Amount: step.Limit})
+				}
+			}
 			return plan.Quote, nil
 		}
 		if req.MaxCost == nil || *req.MaxCost != plan.Quote.Amount {
@@ -564,6 +597,9 @@ func (d *bookDocument) snapshot() (*model.AssetVersion, error) {
 		return nil, BadAuthRequest("绘本页数不完整")
 	}
 	book := readingBook{Format: 1, ID: d.ID, Version: d.Version + 1, Title: d.Title, Language: "zh-CN", ReadingStyle: d.ReadingStyle}
+	if d.speechNeedsReview(false) {
+		return nil, BadAuthRequest("请先复听待确认的录音，再保存到书架")
+	}
 	if d.narrationComplete() {
 		book.Narration = d.Narration
 	}
@@ -602,6 +638,7 @@ func (s *Service) commitBook(asset *model.Asset, d *bookDocument, write bookWrit
 	if err != nil {
 		return err
 	}
+	d.pruneSpeechNotes()
 	previous := asset.PayloadJSON
 	var version *model.AssetVersion
 	if publish {
@@ -664,7 +701,7 @@ func (s *Service) commitBook(asset *model.Asset, d *bookDocument, write bookWrit
 			return err
 		}
 		if d.Narration != nil {
-			if err := d.Narration.validate(repo, asset.UserID); err != nil {
+			if err := d.Narration.validate(repo, asset.UserID, d.SpeechNotes, d.PageTakes); err != nil {
 				return err
 			}
 		}

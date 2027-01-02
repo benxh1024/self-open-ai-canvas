@@ -47,7 +47,7 @@ func TestPictureBookRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.advanceBook(*a); err != nil {
+	if err = s.advanceBook(t.Context(), *a); err != nil {
 		t.Fatal(err)
 	}
 	b, err = s.PictureBookDraft("owner", b.ID)
@@ -65,7 +65,7 @@ func TestPictureBookRecovery(t *testing.T) {
 	if db.Dialector.Name() == "postgres" {
 		result := make(chan error, 2)
 		for _, worker := range []*Service{s, other} {
-			go func() { result <- worker.advanceBook(*a) }()
+			go func() { result <- worker.advanceBook(t.Context(), *a) }()
 		}
 		for range 2 {
 			if e := <-result; e != nil {
@@ -74,7 +74,7 @@ func TestPictureBookRecovery(t *testing.T) {
 		}
 	} else {
 		for _, worker := range []*Service{s, other} {
-			if err = worker.advanceBook(*a); err != nil {
+			if err = worker.advanceBook(t.Context(), *a); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -84,7 +84,7 @@ func TestPictureBookRecovery(t *testing.T) {
 	if err != nil || d.Job == nil || d.Job.TaskID == "" {
 		t.Fatal("lost job", err)
 	}
-	if err = other.advanceBook(*saved); err != nil {
+	if err = other.advanceBook(t.Context(), *saved); err != nil {
 		t.Fatal(err)
 	}
 	_, again, err := s.bookForUser("owner", b.ID)

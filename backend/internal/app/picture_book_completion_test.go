@@ -9,6 +9,7 @@ import (
 )
 
 func TestPictureBookCompletion(t *testing.T) {
+	t.Setenv(whisperLangEnv, "")
 	s, db := pictureBookTestService(t)
 	t.Setenv("AI_MODE", "live")
 	const owner = "owner"
@@ -25,7 +26,7 @@ func TestPictureBookCompletion(t *testing.T) {
 	if err != nil || len(voices) < 2 {
 		t.Fatal(err)
 	}
-	for _, mode := range []string{"single", "cast", "issue", "read"} {
+	for _, mode := range []string{"single", "solo", "cast", "issue", "read"} {
 		t.Run(mode, func(t *testing.T) {
 			b, err := s.CreatePictureBook(owner, PictureBookIdea{Story: "小熊看海", Style: "clay", Count: 8})
 			if err != nil {
@@ -72,6 +73,14 @@ func TestPictureBookCompletion(t *testing.T) {
 					t.Fatal("unassigned speech")
 				}
 				script.Pages[1][1].Speaker = 1
+			} else if mode == "solo" {
+				script.Solo = true
+				script.Voices = script.Voices[:1]
+				opt.Dialogue = script
+				if _, e := s.ApplyPictureBookAction(owner, b.ID, req, true); e == nil {
+					t.Fatal("solo cannot speak as role")
+				}
+				script.Pages[1][1].Speaker = 0
 			} else if mode == "read" {
 				opt.Mode = "read"
 				if _, e := s.ApplyPictureBookAction(owner, b.ID, req, true); e == nil {
@@ -84,6 +93,9 @@ func TestPictureBookCompletion(t *testing.T) {
 				t.Fatal(err)
 			}
 			q := out.(bookQuote)
+			if mode == "solo" && (q.AudioSegments != 10 || q.AudioAmount != 100) {
+				t.Fatal("wrong solo quote", q)
+			}
 			if q.Images != 1 || q.Amount != 10+q.AudioAmount+q.ReviewAmount || mode != "cast" && (q.Checks != 9 || q.ReviewAmount != 90) || mode == "single" && q.AudioAmount != 90 || mode == "read" && q.AudioAmount != 0 || mode == "cast" && (q.AudioAmount != 20 || q.AuditionPage != 1 || q.Remaining != 80 || q.AudioSegments != 2) {
 				t.Fatal(q)
 			}
@@ -106,7 +118,7 @@ func TestPictureBookCompletion(t *testing.T) {
 					break
 				}
 				if d.Stage == "binding" {
-					if err = s.advanceBook(*a); err != nil {
+					if err = s.advanceBook(t.Context(), *a); err != nil {
 						t.Fatal(err)
 					}
 					continue
@@ -115,7 +127,7 @@ func TestPictureBookCompletion(t *testing.T) {
 				if work == nil || !work.Combined || work.Done != i || work.Total != q.Images+q.Checks+max(q.AudioPages, q.AudioSegments) {
 					t.Fatal("progress", i, work)
 				}
-				if err = s.advanceBook(*a); err != nil {
+				if err = s.advanceBook(t.Context(), *a); err != nil {
 					t.Fatal(err)
 				}
 				a, d, err = s.bookForUser(owner, b.ID)
@@ -136,8 +148,11 @@ func TestPictureBookCompletion(t *testing.T) {
 						if mode == "issue" || mode == "read" || mode == "cast" && d.Page != 1 {
 							t.Fatal("unauthorized speech")
 						}
-						if mode == "cast" && count == 1 && (!strings.Contains(task.InputJSON, "alloy") || task.Prompt != "“你好！”") {
+						if mode == "cast" && count == 1 && (!strings.Contains(task.InputJSON, "alloy") || task.Prompt != "你好！") {
 							t.Fatal("wrong role")
+						}
+						if mode == "solo" && (task.Prompt != bookSynthesisText(d.lineText(d.Page, d.Job.Speech.Steps[0].Line)) || !strings.Contains(task.InputJSON, "nova")) {
+							t.Fatal("wrong single speaker text")
 						}
 						if mode == "single" && task.Prompt != d.speechText(d.Page) {
 							t.Fatal("split single")
@@ -171,11 +186,11 @@ func TestPictureBookCompletion(t *testing.T) {
 				if err = db.Model(&model.BillingOrder{}).Where("id=?", task.BillingOrderID).Update("status", model.BillingStatusSettled).Error; err != nil {
 					t.Fatal(err)
 				}
-				if err = s.advanceBook(*a); err != nil {
+				if err = s.advanceBook(t.Context(), *a); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if d.Error != "" || d.Job != nil || mode == "cast" && (count != 2 || d.Stage != "proof" || d.Version != 0) || mode == "issue" && (count != 0 || d.Stage != "proof" || d.PlannedNarrator == "") || mode == "single" && (count != 9 || d.Version != 1 || !d.narrationComplete()) || mode == "read" && (count != 0 || d.Version != 1) {
+			if d.Error != "" || d.Job != nil || mode == "cast" && (count != 2 || d.Stage != "proof" || d.Version != 0) || mode == "issue" && (count != 0 || d.Stage != "proof" || d.PlannedNarrator == "") || mode == "solo" && (count != 10 || len(d.Narration.Parts[d.Pages[1].ID]) != 2 || d.Stage != "proof") || mode == "single" && (count != 9 || d.Version != 0 || d.Stage != "proof" || !d.narrationComplete()) || mode == "read" && (count != 0 || d.Version != 1) {
 				t.Fatal(d.Stage, d.Error, count, d.Version)
 			}
 		})

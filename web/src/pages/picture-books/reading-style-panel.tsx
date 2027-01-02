@@ -11,6 +11,7 @@ export function ReadingStylePanel({
     speakers,
     previews,
     disabled,
+    professional,
     pendingDialogue,
     change,
     save,
@@ -20,6 +21,7 @@ export function ReadingStylePanel({
     previews: ((() => void) | undefined)[];
     saved: ReadingStyle;
     disabled: boolean;
+    professional: boolean;
     pendingDialogue: boolean;
     change: (next: ReadingStyle) => void;
     save: (style: ReadingStyle) => void;
@@ -56,47 +58,49 @@ export function ReadingStylePanel({
                 })}
             </div>
             <small aria-live="polite">{readingStyles[value.preset].hint}。已有录音免费调速，新配音按保存的语速合成。</small>
-            <details>
-                <summary>
-                    微调语速 · 旁白 {value.narratorRate}% {speakers.length > 1 && (value.roleRates ? " · 角色已单独设置" : " · 角色 " + value.characterRate + "%")}
-                </summary>
-                <div className="pb-style-rates">
-                    {speakers.map((name, i) => {
-                        const speed = speakerRate(value, i);
-                        return (
-                            <div className="pb-speed-row" key={i}>
-                                <label>
-                                    <span>{name}</span>
-                                    <input type="range" aria-label={name + "语速"} min="80" max="150" step="1" disabled={disabled} value={speed} aria-valuetext={speed + "%"} onChange={(e) => adjust(i, e.currentTarget.valueAsNumber)} />
-                                    <output>{speed}%</output>
-                                </label>
-                                {previews[i] && (
-                                    <Button size="small" aria-label={"试听" + name} disabled={disabled} onClick={previews[i]}>
-                                        试听
+            {professional && (
+                <details>
+                    <summary>
+                        微调语速 · 旁白 {value.narratorRate}% {speakers.length > 1 && (value.roleRates ? " · 角色已单独设置" : " · 角色 " + value.characterRate + "%")}
+                    </summary>
+                    <div className="pb-style-rates">
+                        {speakers.map((name, i) => {
+                            const speed = speakerRate(value, i);
+                            return (
+                                <div className="pb-speed-row" key={i}>
+                                    <label>
+                                        <span>{name}</span>
+                                        <input type="range" aria-label={name + "语速"} min="80" max="150" step="1" disabled={disabled} value={speed} aria-valuetext={speed + "%"} onChange={(e) => adjust(i, e.currentTarget.valueAsNumber)} />
+                                        <output>{speed}%</output>
+                                    </label>
+                                    {previews[i] && (
+                                        <Button size="small" aria-label={"试听" + name} disabled={disabled} onClick={previews[i]}>
+                                            试听
+                                        </Button>
+                                    )}
+                                </div>
+                            );
+                        })}
+                        {speakers.length > 1 && (
+                            <div className="pb-options" role="group" aria-label="自动段间停顿">
+                                <span>段间停顿</span>
+                                {(["short", "natural", "long"] as const).map((pause, i) => (
+                                    <Button key={pause} disabled={disabled} size="small" aria-pressed={value.pause === pause} onClick={() => change({ ...value, pause })}>
+                                        {["紧凑", "自然", "舒缓"][i]}
                                     </Button>
-                                )}
-                            </div>
-                        );
-                    })}
-                    {speakers.length > 1 && (
-                        <div className="pb-options" role="group" aria-label="自动段间停顿">
-                            <span>段间停顿</span>
-                            {(["short", "natural", "long"] as const).map((pause, i) => (
-                                <Button key={pause} disabled={disabled} size="small" aria-pressed={value.pause === pause} onClick={() => change({ ...value, pause })}>
-                                    {["紧凑", "自然", "舒缓"][i]}
+                                ))}
+                                <Button size="small" disabled={disabled} aria-pressed={!value.pause} onClick={() => change({ ...value, pause: undefined })}>
+                                    跟随风格
                                 </Button>
-                            ))}
-                            <Button size="small" disabled={disabled} aria-pressed={!value.pause} onClick={() => change({ ...value, pause: undefined })}>
-                                跟随风格
-                            </Button>
-                        </div>
-                    )}
-                    <small>试听使用已有录音。手动段前停顿优先。切换预设会重置微调。</small>
-                    <Button size="small" disabled={disabled || sameReadingStyle(value, preset)} onClick={() => change(preset)}>
-                        恢复风格默认值
-                    </Button>
-                </div>
-            </details>
+                            </div>
+                        )}
+                        <small>试听使用已有录音。手动段前停顿优先。切换预设会重置微调。</small>
+                        <Button size="small" disabled={disabled || sameReadingStyle(value, preset)} onClick={() => change(preset)}>
+                            恢复风格默认值
+                        </Button>
+                    </div>
+                </details>
+            )}
             {changed && (
                 <div className="pb-options">
                     <Button type="primary" disabled={disabled || pendingDialogue} onClick={() => save(value)}>

@@ -100,7 +100,7 @@ func TestPictureBookProduction(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err = s.advanceBook(*a); err != nil {
+			if err = s.advanceBook(t.Context(), *a); err != nil {
 				t.Fatal(err)
 			}
 			a, d, err := s.bookForUser("owner", book.ID)
@@ -168,7 +168,7 @@ func TestPictureBookProduction(t *testing.T) {
 			if err = db.Model(&model.BillingOrder{}).Where("id = ?", task.BillingOrderID).Update("status", model.BillingStatusSettled).Error; err != nil {
 				t.Fatal(err)
 			}
-			if err = s.advanceBook(*a); err != nil {
+			if err = s.advanceBook(t.Context(), *a); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -202,7 +202,7 @@ func TestPictureBookProduction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.advanceBook(*asset); err != nil {
+	if err = s.advanceBook(t.Context(), *asset); err != nil {
 		t.Fatal(err)
 	}
 	asset, pending, err := s.bookForUser("owner", book.ID)
@@ -221,7 +221,7 @@ func TestPictureBookProduction(t *testing.T) {
 		if err := db.Model(&model.BillingOrder{}).Where("id = ?", task.BillingOrderID).Update("status", status).Error; err != nil {
 			t.Fatal(err)
 		}
-		if err := s.advanceBook(*asset); err != nil {
+		if err := s.advanceBook(t.Context(), *asset); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -254,10 +254,10 @@ func TestPictureBookProduction(t *testing.T) {
 	if err != nil || len(assets) != 1 {
 		t.Fatal(len(assets), err, book)
 	}
-	if err = s.advanceBook(assets[0]); err != nil {
+	if err = s.advanceBook(t.Context(), assets[0]); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.advanceBook(assets[0]); err != nil {
+	if err = s.advanceBook(t.Context(), assets[0]); err != nil {
 		t.Fatal(err)
 	}
 	published, err := s.ReadPictureBook("owner", book.ID, false)

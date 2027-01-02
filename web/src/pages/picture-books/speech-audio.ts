@@ -63,8 +63,61 @@ function trailingImpulse(powers: number[], loudest: number) {
     if (voice && loudest > voice * 8) return first;
 }
 
+// 部分整页录音在约 20ms 处有短促的前导声，随后才是长静音和正文。
+// 必须有明显分隔，保留自然轻声起句、语气词以及人工指定的播放起点。
+export function protectOpening(text: string) {
+    return text.length < 4 || /^[“「『"\s]*(?:[啊哦哎嗯呀唉嘿咦哇噢诶哈]|.[，。！？、…,.!?])/u.test(text);
+}
+function isolatedIntro(powers: number[], loudest: number, text: string) {
+    if (powers.length < 20 || protectOpening(text)) return 0;
+    const threshold = loudest * 0.001;
+    const first = powers.findIndex((v) => v >= threshold);
+    if (first < 1 || first > 4) return 0;
+    let peak = 0,
+        end = first;
+    for (let i = first; i < 14; i++) {
+        peak = Math.max(peak, powers[i]);
+        if (powers[i] >= threshold) end = i;
+    }
+    if (end >= 13 || peak > loudest * 0.1) return 0;
+    const next = powers.findIndex((v, i) => i > end && v >= threshold);
+    const gap = peak < loudest * 0.004 ? 16 : 50;
+    return next - end > gap ? next : 0;
+}
+
+// 用约半秒的有声区间估计局部响度。只校正部分差异，最大约 ±4 dB，
+// 再平滑增益，避免每个字的强弱和停顿引起音量抽动。
+function speechGains(powers: number[], first: number, activeFloor: number, mean: number, peak: number) {
+    const base = Math.min(0.085 / Math.sqrt(mean), 0.86 / peak);
+    const gains = new Float32Array(powers.length).fill(base);
+    let energy = 0,
+        count = 0;
+    for (let i = first - 25; i < powers.length; i++) {
+        const incoming = powers[i + 25] ?? 0,
+            outgoing = powers[i - 26];
+        if (incoming >= activeFloor) {
+            energy += incoming;
+            count++;
+        }
+        if (i - 26 >= first && outgoing >= activeFloor) {
+            energy -= outgoing;
+            count--;
+        }
+        if (i < first || count < 6) continue;
+        const correction = Math.pow((mean * count) / energy, 0.34);
+        gains[i] = base * Math.max(0.63, Math.min(1.58, correction));
+    }
+    // 双向低通，不延迟起音。
+    for (let i = first + 1; i < gains.length; i++) gains[i] = 0.88 * gains[i - 1] + 0.12 * gains[i];
+    for (let i = gains.length - 2; i >= first; i--) gains[i] = 0.88 * gains[i + 1] + 0.12 * gains[i];
+    gains.fill(gains[first], 0, first);
+    return gains;
+}
+
+export class SilentRecordingError extends Error {}
+
 // 按相对能量区分安静的声音与静音。只缩短连续空白，不加速有声部分。
-export function balanceSpeech(samples: Float32Array, rate: number) {
+export function balanceSpeech(samples: Float32Array, rate: number, text = "") {
     const frame = Math.round(rate / 100);
     const powers: number[] = [];
     let peak = 0,
@@ -80,7 +133,7 @@ export function balanceSpeech(samples: Float32Array, rate: number) {
         powers.push(power);
         loudest = Math.max(loudest, power);
     }
-    if (!loudest) throw new Error("录音没有声音");
+    if (!loudest) throw new SilentRecordingError("录音没有声音");
     const pulse = trailingImpulse(powers, loudest);
     if (pulse !== undefined) {
         samples = samples.subarray(0, (pulse - 1) * frame);
@@ -94,10 +147,12 @@ export function balanceSpeech(samples: Float32Array, rate: number) {
         energy = 0,
         active = 0;
     const spans: [number, number][] = [];
-    for (let i = 0; i < powers.length; i++) {
+    let longestGapMs = 0;
+    for (let i = isolatedIntro(powers, loudest, text); i < powers.length; i++) {
         if (powers[i] < loudest * 0.001) continue;
         if (first < 0) first = i;
         if (last >= 0 && i - last > 80) {
+            longestGapMs = Math.max(longestGapMs, (i - last - 1) * 10);
             spans.push([first, last + 1 + 22]);
             first = i - 22;
         }
@@ -111,20 +166,25 @@ export function balanceSpeech(samples: Float32Array, rate: number) {
     // 留出起音、尾音和短淡入淡出。片段间的留白由拼接时统一安排。
     const lead = Math.min(spans[0][0] * frame, Math.round(rate * 0.045));
     const tail = Math.max(0, Math.min(samples.length - (last + 1) * frame, Math.round(rate * 0.05)));
-    const gain = Math.min(0.085 / Math.sqrt(energy / active), 0.86 / peak);
+    const gains = speechGains(powers, spans[0][0], loudest * 0.01, energy / active, peak);
     let write = 0;
     for (let i = 0; i < spans.length; i++) {
         const [a, b] = spans[i];
         const from = a * frame - (i === 0 ? lead : 0);
         const until = Math.min(samples.length, b * frame + (i === spans.length - 1 ? tail : 0));
         const fade = Math.min(rate * 0.008, (until - from) / 2);
-        for (let j = from; j < until; j++) samples[write++] = samples[j] * gain * Math.min(1, (j - from) / fade, (until - j - 1) / fade);
+        for (let j = from; j < until; j++) {
+            const k = Math.floor(j / frame);
+            const gain = gains[k] + (((gains[k + 1] ?? gains[k]) - gains[k]) * (j % frame)) / frame;
+            const value = samples[j] * gain * Math.min(1, (j - from) / fade, (until - j - 1) / fade);
+            samples[write++] = Math.abs(value) <= 0.74 ? value : Math.sign(value) * (0.74 + 0.12 * Math.tanh((Math.abs(value) - 0.74) / 0.12));
+        }
     }
-    return { samples: samples.subarray(0, write), lead, tail };
+    return { samples: samples.subarray(0, write), lead, tail, powers, loudest, meanPower: energy / active, longestGapMs, initialSilenceMs: spans[0][0] * 10, finalSilenceMs: (powers.length - last - 1) * 10 };
 }
 
-export function styleSpeech(samples: Float32Array, rate: number, style: ReadingStyle, speaker = 0, synthesisRate = 100, startMs = 0) {
-    const part = balanceSpeech(samples.subarray(Math.round((startMs * rate) / 1000)), rate);
+export function styleSpeech(samples: Float32Array, rate: number, style: ReadingStyle, speaker = 0, synthesisRate = 100, startMs = 0, text = "") {
+    const part = balanceSpeech(samples.subarray(Math.round((startMs * rate) / 1000)), rate, startMs ? "" : text);
     // 新录音已按合成语速生成，重用或换风格时只补足比例差。
     const speed = (speakerRate(style, speaker) * 100) / synthesisRate;
     const voice = part.samples.subarray(part.lead, part.samples.length - part.tail);
@@ -148,9 +208,17 @@ function naturalPause(lines: DialogueLine[] | undefined, index: number, text: st
     return current.speaker === 0 || previous.speaker === 0 ? 400 : 320;
 }
 
-export function defaultPause(lines: DialogueLine[] | undefined, index: number, text: string, style = naturalStyle) {
+function styledPause(ms: number, style: ReadingStyle) {
     const gap = style.pause ? { short: 0.75, natural: 1, long: 1.35 }[style.pause] : readingStyles[style.preset].gap;
-    return Math.round((naturalPause(lines, index, text) * gap) / 10) * 10;
+    return Math.round((ms * gap) / 10) * 10;
+}
+export function defaultPause(lines: DialogueLine[] | undefined, index: number, text: string, style = naturalStyle) {
+    return styledPause(naturalPause(lines, index, text), style);
+}
+export function pagePause(page: number, text: string, style: ReadingStyle) {
+    const end = text.trimEnd().replace(/[”」』"’）]+$/u, "");
+    const ms = page === 0 ? 850 : /[，,、：:；;]$/u.test(end) ? 340 : /[？?…]$/u.test(end) ? 780 : 620;
+    return styledPause(ms, style);
 }
 
 export function joinSpeech(parts: ReturnType<typeof balanceSpeech>[], rate: number, lines: DialogueLine[] | undefined, text: string, style = naturalStyle) {

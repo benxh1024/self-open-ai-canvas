@@ -15,6 +15,7 @@ import { CompletionModal } from "./completion-modal";
 import { BookRoles } from "./roles";
 import { CopyBook } from "./copies";
 import { SpeechStudio, type SpeechJob } from "./speech-studio";
+import { mustReview } from "./speech-review";
 import { SeriesBook } from "./series";
 function progressText(book: BookDraft) {
     switch (book.stage) {
@@ -37,10 +38,11 @@ type Job = SpeechJob | { action: "sample" | "finish" | "review" } | { action: "r
 function quoteTitle(job: Job | null) {
     switch (job?.action) {
         case "narratePage":
+            if (job.splitAt) return label(job.page) + " · 按句修复";
             if (job.line !== undefined) return label(job.page) + " · 第" + (job.line + 1) + "段配音";
-            return label(job.page) + (job.multi ? " · 分角色配音" : " · AI 旁白");
+            return label(job.page) + (job.multi ? " · 分段配音" : " · AI 旁白");
         case "narrateBook":
-            return job.multi ? "完成分角色配音" : "完成全书旁白";
+            return job.multi ? "完成分段配音" : "完成全书旁白";
         case "sample":
             return "先看一页";
         case "finish":
@@ -128,7 +130,7 @@ export function BookEditor({ user, id }: { user: string; id: string }) {
             </>
         );
     const { pages, revision, stage } = book;
-    const target = job?.action === "narratePage" && job.line !== undefined ? book.dialogue?.pages[job.page] : null;
+    const toReview = mustReview(book).length;
     const selected = selection ?? (book.error && pages[book.page] ? book.page : 1);
     const done = pages.filter((p) => p.storageKey).length;
     const complete = done === book.idea.count + 1;
@@ -177,7 +179,7 @@ export function BookEditor({ user, id }: { user: string; id: string }) {
                                 {!pages.length ? "先看一页" : !pages[1].storageKey ? "生成样张" : done === 1 ? "做完整本" : "继续制作"}
                             </Button>
                         ) : book.dirty ? (
-                            <Button type="primary" loading={update.isPending} disabled={!!input || held} onClick={() => update.mutate({ revision, action: "publish" })}>
+                            <Button type="primary" loading={update.isPending} disabled={!!input || held || !!toReview} onClick={() => update.mutate({ revision, action: "publish" })}>
                                 {book.version ? "更新这本书" : "保存到绘本书架"}
                             </Button>
                         ) : null)}
@@ -198,10 +200,17 @@ export function BookEditor({ user, id }: { user: string; id: string }) {
             {book.publishedHold && !held && <p role="alert">书架上的版本有适龄风险，无法加入亲子书架。请复查并更新版本。</p>}
             {held && <p role="alert">图文检查标出了适龄风险，请在下方处理并复查。已发布版本如被标记，将无法加入亲子书架。</p>}
             {book.dirty && !!book.version && <p className="pb-series-note">更新版本后，如需在亲子书架展示，请重新选入。</p>}
+            {!running && toReview > 0 && (
+                <p role="status" className="pb-series-note">
+                    还有 {toReview} 段录音待确认。请展开下方配音区复听，确认后再保存到书架。
+                </p>
+            )}
             {complete && !held && !book.publishedHold && !book.work?.combined && (
                 <SpeechStudio
                     key={id}
                     saveStyle={(readingStyle) => update.mutate({ action: "saveReadingStyle", revision, readingStyle })}
+                    selectTake={(action) => update.mutate({ ...action, revision })}
+                    saveStarts={(starts, onSuccess) => update.mutate({ action: "setLineStarts", revision, starts }, { onSuccess })}
                     saveStart={(page, line, startMs) => update.mutate({ action: "setLineStart", revision, page, line, startMs })}
                     save={(dialogue) => update.mutate({ action: "saveDialogue", revision, dialogue })}
                     user={user}
@@ -497,7 +506,7 @@ export function BookEditor({ user, id }: { user: string; id: string }) {
                 open={!!job && job.action !== "finish" && !running}
                 centered
                 cancelText="取消"
-                okText={job?.action === "repair" ? "确认修复并复查" : job?.action === "review" ? "确认检查" : job?.action === "rewrite" ? "生成候选句" : "确认制作"}
+                okText={job?.action === "narratePage" && job.splitAt ? "确认分句并制作" : job?.action === "repair" ? "确认修复并复查" : job?.action === "review" ? "确认检查" : job?.action === "rewrite" ? "生成候选句" : "确认制作"}
                 confirmLoading={update.isPending}
                 okButtonProps={{ disabled: !quote.data || quote.isFetching || quote.isError }}
                 onCancel={() => {
@@ -516,27 +525,47 @@ export function BookEditor({ user, id }: { user: string; id: string }) {
                     </p>
                 ) : quote.data ? (
                     <div className="pb-quote">
-                        {job?.action === "narratePage" && job.line !== undefined && target && (
+                        {job?.action === "narratePage" && (
                             <>
-                                <p>只发送下方文字，由{target[job.line].speaker === 0 ? "旁白" : book.roles?.[target[job.line].speaker - 1].name}朗读。成功后只更新这一段，其他录音和书架版本不变。</p>
-                                <blockquote>
-                                    {Array.from(pages[job.page].text)
-                                        .slice(target[job.line - 1]?.end ?? 0, target[job.line].end)
-                                        .join("")}
-                                </blockquote>
+                                {job.splitAt ? (
+                                    <>
+                                        <p>
+                                            把这段文字拆成 {quote.data.audioSegments} 句，沿用{book.narration?.narrator.name}。只制作下面的句子，其他录音保持不变。
+                                        </p>
+                                        <p>确认后保存分句和录音到书稿。可以切回上一版分句及其备选，书架不变。</p>
+                                        {book.pageTakes?.[pages[job.page].id] && book.narration?.parts?.[pages[job.page].id]?.[job.line!]?.storageKey && <p role="alert">仅保留上一版分句。本次将用当前分句覆盖更早的分句备份。</p>}
+                                    </>
+                                ) : (
+                                    <p>
+                                        {job.line !== undefined ? "只制作选中的一段。" : "只制作" + label(job.page) + "的配音。"}
+                                        {job.line !== undefined && "已有录音会保留，复听后再选择。"}
+                                    </p>
+                                )}
+                                <strong>实际发送给语音模型的文字</strong>
+                                {quote.data.speechLines?.map(({ line, text, amount }) => {
+                                    const speaker = job.multi ? book.dialogue?.pages[job.page]?.[line]?.speaker : 0;
+                                    return (
+                                        <div key={line} className="pb-speech-quote">
+                                            <div className="pb-row">
+                                                <small>
+                                                    第 {line + 1} 段 · {speaker ? book.roles?.[speaker - 1].name : "旁白"}
+                                                </small>
+                                                <small>最多 {credits(amount)}</small>
+                                            </div>
+                                            <blockquote>{text}</blockquote>
+                                        </div>
+                                    );
+                                })}
+                                <small>合成时整理空白、独立对白的外层引号，段尾的冒号或逗号改为句号。书中原文不变。</small>
                             </>
                         )}
                         {job?.action === "narratePage" && job.line === undefined && (
                             <>
-                                <p>
-                                    只向语音模型发送{label(job.page)}的文字。{job.multi && "本次制作 " + quote.data.audioSegments + " 段。"}完成后可在配音区试听。
-                                </p>
-                                <blockquote>{job.page === 0 ? book.title : pages[job.page].text}</blockquote>
                                 {book.narration &&
                                     (job.narratorId !== book.narration.narrator.id || !!job.multi !== !!book.narration.parts ? (
                                         <p role="alert">更换模式或旁白音色，首次生成成功会替换书稿中的整套配音，已发布版本保留。</p>
                                     ) : (
-                                        (book.narration.clips[pages[job.page].id] || book.narration.parts?.[pages[job.page].id]?.every((c) => c.storageKey)) && <p>本次将重新生成并替换这一页的音频。</p>
+                                        (book.narration.clips[pages[job.page].id] || book.narration.parts?.[pages[job.page].id]?.every((c) => c.storageKey)) && <p>保留当前录音，新录音完成后可逐段试听并选择。</p>
                                     ))}
                             </>
                         )}
@@ -563,6 +592,7 @@ export function BookEditor({ user, id }: { user: string; id: string }) {
                         )}
                         {job?.action === "rewrite" && <p>结合前后文给这一页写一个候选句。你可以保留原文，插画不会变化。</p>}
                         {job?.action === "review" && <p>对照全书分镜和前后文，逐张检查 {quote.data.checks} 张插画，核对适龄性、人物、道具交接和故事衔接。不会自动重画。发现适龄风险时会暂停入库，涉及当前成书时会从亲子书架移出。</p>}
+                        {(job?.action === "narratePage" || job?.action === "narrateBook") && <p>生成后自动在本机校对。每段保留当前与最近一条备选，重录成功会更新备选。</p>}
                         <h3>本次最多 {credits(quote.data.amount)}</h3>
                         {job?.action === "narrateBook" && <p>本轮共用总预算。按段预留，之前节省的额度可用于后续录音。剩余额度不足以预留下一段时，保留已完成的录音，等待重新报价。实际费用超出剩余额度时暂停核对。</p>}
                         {job?.action === "narratePage" && <p>每段单独设定费用上限，超出时暂停核对。</p>}

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"math"
 	"slices"
@@ -81,22 +82,70 @@ type bookAudio struct {
 	DurationMs    int64  `json:"durationMs,omitempty"`
 }
 
-func (d *bookDocument) setLineStart(page, line int, start int64) error {
-	if d.Narration == nil || d.PublishedHold || d.Pages[page].SafetyHold {
-		return BadAuthRequest("本页录音不可用")
+func (d *bookDocument) recording(page, line int) (bookAudio, error) {
+	if page < 0 || page >= len(d.Pages) || d.Narration == nil || d.PublishedHold || d.Pages[page].SafetyHold || d.Pages[page].Wordless {
+		return bookAudio{}, BadAuthRequest("本页录音不可用")
 	}
-	parts := d.Narration.Parts[d.Pages[page].ID]
-	if line < 0 || line >= len(parts) || parts[line].StorageKey == "" {
-		return BadAuthRequest("请选择已录好的台词段")
+	id := d.Pages[page].ID
+	var clip bookAudio
+	if d.Narration.Parts == nil && line == 0 {
+		clip = d.Narration.Clips[id]
+	} else if parts := d.Narration.Parts[id]; line >= 0 && line < len(parts) {
+		clip = parts[line]
 	}
-	clip := &parts[line]
-	if start < 0 || start >= clip.DurationMs {
-		return BadAuthRequest("播放起点必须在原录音时长内")
+	if clip.StorageKey == "" {
+		return bookAudio{}, BadAuthRequest("请选择已录好的台词段")
 	}
-	if start != clip.StartMs {
-		clip.StartMs = start
-		if d.narrationComplete() {
-			d.Dirty = true
+	return clip, nil
+}
+
+type bookLineStart struct {
+	Page    *int  `json:"page"`
+	Line    *int  `json:"line"`
+	StartMs int64 `json:"startMs"`
+}
+
+func (d *bookDocument) setLineStarts(starts []bookLineStart, batch bool) error {
+	if len(starts) == 0 || len(starts) > 24*len(d.Pages) {
+		return BadAuthRequest("请选择要调整的录音")
+	}
+	clips := make(map[[2]int]bookAudio, len(starts))
+	for _, item := range starts {
+		if item.Page == nil || item.Line == nil {
+			return BadAuthRequest("请指定页码和台词段")
+		}
+		key := [2]int{*item.Page, *item.Line}
+		if _, exists := clips[key]; exists {
+			return BadAuthRequest("同一段录音不能重复调整")
+		}
+		clip, err := d.recording(*item.Page, *item.Line)
+		if err != nil {
+			return err
+		}
+		if item.StartMs < 0 || item.StartMs >= clip.DurationMs {
+			return BadAuthRequest("播放起点必须在原录音时长内")
+		}
+		if batch {
+			if item.StartMs == 0 || clip.StartMs != 0 {
+				return BadAuthRequest("批量优化只能为未调整的录音设置新起点")
+			}
+			if note := d.SpeechNotes[clip.StorageKey]; note != nil && note.Pending {
+				return BadAuthRequest("请先选择要保留的录音")
+			}
+		}
+		if clip.StartMs != item.StartMs {
+			clip.StartMs = item.StartMs
+			clips[key] = clip
+		}
+	}
+	for position, clip := range clips {
+		d.setRecording(position[0], position[1], clip)
+		if note := d.SpeechNotes[clip.StorageKey]; note != nil {
+			if note.Status == "different" || note.Status == "failed" {
+				note.Status, note.Text, note.Issue, note.Confirmed = "different", "", "起点已变，请重新复听", false
+			} else {
+				note.Status, note.Text, note.Issue, note.Confirmed = "adjusted", "", "", false
+			}
 		}
 	}
 	return nil
@@ -110,6 +159,7 @@ type bookNarration struct {
 }
 
 func (d *bookDocument) removeSpeech(i int) {
+	delete(d.PageTakes, d.Pages[i].ID)
 	if d.Dialogue != nil {
 		d.Dialogue.Pages[i] = nil
 	}
@@ -366,6 +416,24 @@ func (s *Service) bookVoiceMap(user string) (map[string]bookVoiceOption, error) 
 	return byID, nil
 }
 
+// 合成用的标点只影响模型输入。分段偏移、校对和阅读仍以书稿为准。
+func bookSynthesisText(text string) string {
+	text = strings.Join(strings.Fields(text), " ")
+	for _, pair := range [][2]string{{"“", "”"}, {"「", "」"}, {"『", "』"}, {"\"", "\""}} {
+		if strings.HasPrefix(text, pair[0]) && strings.HasSuffix(text, pair[1]) {
+			inner := strings.TrimSuffix(strings.TrimPrefix(text, pair[0]), pair[1])
+			if !strings.Contains(inner, pair[1]) {
+				text = strings.TrimSpace(inner)
+			}
+			break
+		}
+	}
+	if mark, size := utf8.DecodeLastRuneInString(text); strings.ContainsRune("：:，,", mark) {
+		text = strings.TrimSpace(text[:len(text)-size]) + "。"
+	}
+	return text
+}
+
 func (plan *bookSpeechPlan) task(d *bookDocument, step speechStep) (CreateTaskRequest, string) {
 	v := plan.Voice
 	text := d.speechText(step.Page)
@@ -381,7 +449,7 @@ func (plan *bookSpeechPlan) task(d *bookDocument, step speechStep) (CreateTaskRe
 	if step.SynthesisRate != 0 {
 		config["audioSpeed"] = strconv.FormatFloat(float64(step.SynthesisRate)/100, 'f', -1, 64)
 	}
-	return bookTaskRequest(d, v.Choice, "audio", "tts", text, config), v.ModelID
+	return bookTaskRequest(d, v.Choice, "audio", "tts", bookSynthesisText(text), config), v.ModelID
 }
 
 func (s *Service) planBookSpeech(user string, d *bookDocument, req PictureBookAction, job *bookJob) (*bookJob, error) {
@@ -391,6 +459,11 @@ func (s *Service) planBookSpeech(user string, d *bookDocument, req PictureBookAc
 	for _, p := range d.Pages {
 		if p.Image == "" || p.SafetyHold {
 			return nil, BadAuthRequest("请先完成插画并处理适龄提示")
+		}
+	}
+	if req.SplitAt != nil {
+		if err := d.splitRecordedLine(req); err != nil {
+			return nil, err
 		}
 	}
 	all := req.Action == "narrateBook"
@@ -457,17 +530,28 @@ func (s *Service) quoteBookSpeech(user string, d *bookDocument, req PictureBookA
 			}
 		}
 		for j, line := range lines {
-			if plan.Single && j != *req.Line {
+			if plan.Single && (j < *req.Line || j > *req.Line+len(req.SplitAt)) {
 				continue
 			}
 			if !plan.Single && req.Multi && same && !complete && len(n.Parts[p.ID]) > 0 && n.Parts[p.ID][j].StorageKey != "" {
 				continue
+			}
+			if same {
+				clips := n.recordings(p.ID)
+				if j < len(clips) {
+					if note := d.SpeechNotes[clips[j].StorageKey]; note != nil && note.Pending {
+						return nil, BadAuthRequest("请先选择要保留的录音，再重新制作")
+					}
+				}
 			}
 			if req.Multi && plan.Cast[line.Speaker].ID == "" {
 				return nil, BadAuthRequest("角色音色已不可用，请重新分配声音")
 			}
 			step := speechStep{Page: i, Line: j, Speaker: line.Speaker, SynthesisRate: d.ReadingStyle.rate(line.Speaker)}
 			probe, modelID := plan.task(d, step)
+			if len(spokenChars(probe.Prompt)) == 0 {
+				return nil, BadAuthRequest("台词段必须包含可朗读的文字，请重新分句")
+			}
 			prepared := &creationTaskPreparation{}
 			probe.creationPrepare = prepared
 			if _, err := s.CreateTask(user, probe); err != nil {
@@ -500,7 +584,7 @@ func (s *Service) quoteBookSpeech(user string, d *bookDocument, req PictureBookA
 	return job, nil
 }
 
-func (s *Service) applyBookSpeech(user string, d *bookDocument, task *model.Task) error {
+func (s *Service) applyBookSpeech(ctx context.Context, user string, d *bookDocument, task *model.Task) error {
 	id, err := dramaTaskResource(task)
 	if err != nil || id == "" {
 		return BadAuthRequest("旁白任务未返回音频，请检查任务结果")
@@ -515,24 +599,23 @@ func (s *Service) applyBookSpeech(user string, d *bookDocument, task *model.Task
 	multi := plan.Cast != nil
 	if d.Narration == nil || d.Narration.Narrator.ID != narrator.ID || (d.Narration.Parts != nil) != multi {
 		d.Narration = &bookNarration{Narrator: narrator, Clips: map[string]bookAudio{}}
+		d.PageTakes = nil
+		d.SpeechNotes = nil
+		if multi {
+			d.Narration.Parts = map[string][]bookAudio{}
+		}
 	}
-	page := d.Pages[d.Page].ID
-	clip := bookAudio{SynthesisRate: plan.Steps[0].SynthesisRate, StorageKey: "resource:" + id, DurationMs: resource.DurationMs}
-	if multi {
-		n := d.Narration
-		if n.Parts == nil {
-			n.Parts = map[string][]bookAudio{}
-		}
-		step := plan.Steps[0]
-		if len(n.Parts[page]) == 0 || !plan.Single && n.hasPage(page) {
-			n.Parts[page] = make([]bookAudio, len(d.Dialogue.Pages[d.Page]))
-		}
-		n.Parts[page][step.Line] = clip
+	step := plan.Steps[0]
+	clip := bookAudio{SynthesisRate: step.SynthesisRate, StorageKey: "resource:" + id, DurationMs: resource.DurationMs}
+	s.reviewRecording(ctx, user, d, step, clip)
+	// 已经录好的句子保持使用原音，直到作者选择。整页重做中断也不会丢失其余句子。
+	parts := d.Narration.recordings(d.Pages[step.Page].ID)
+	if step.Line < len(parts) && parts[step.Line].StorageKey != "" {
+		note := d.noteFor(parts[step.Line].StorageKey)
+		note.Other = &clip
+		note.Pending = true
 	} else {
-		d.Narration.Clips[page] = clip
-	}
-	if d.narrationComplete() {
-		d.Dirty = true
+		d.setRecording(step.Page, step.Line, clip)
 	}
 	return nil
 }
@@ -541,7 +624,7 @@ func readyBookAudio(r model.Resource) bool {
 	return r.Status == model.ResourceStatusReady && r.Kind == "audio" && strings.HasPrefix(r.MimeType, "audio/")
 }
 
-func (n *bookNarration) validate(repo *repository.Repository, user string) error {
+func (n *bookNarration) validate(repo *repository.Repository, user string, notes map[string]*bookSpeechNote, takes map[string]bookPageTake) error {
 	ids := make([]string, 0, len(n.Clips))
 	seen := map[string]bool{}
 	collect := func(clip bookAudio) {
@@ -559,6 +642,16 @@ func (n *bookNarration) validate(repo *repository.Repository, user string) error
 	}
 	for _, parts := range n.Parts {
 		for _, clip := range parts {
+			collect(clip)
+		}
+	}
+	for _, note := range notes {
+		if note.Other != nil {
+			collect(*note.Other)
+		}
+	}
+	for _, take := range takes {
+		for _, clip := range take.Parts {
 			collect(clip)
 		}
 	}

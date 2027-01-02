@@ -46,7 +46,7 @@ func TestPrepareWhisperWavUsesConfiguredFfmpegPath(t *testing.T) {
 	if err != nil || binary != script {
 		t.Fatalf("renderFfmpegBinary() = %q, %v; want configured %q", binary, err, script)
 	}
-	wavPath, cleanup, err := prepareWhisperWav(context.Background(), strings.NewReader("audio-bytes"), "audio/mpeg", binary)
+	wavPath, cleanup, err := prepareWhisperWav(context.Background(), strings.NewReader("audio-bytes"), "audio/mpeg", binary, 0)
 	if err != nil {
 		t.Fatalf("prepareWhisperWav() error = %v", err)
 	}

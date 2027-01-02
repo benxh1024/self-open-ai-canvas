@@ -106,6 +106,19 @@ func registerPictureBookRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		ok(c, book)
 	}))
+	books.POST("/:id/speech-check", withUser(svc, func(c *gin.Context, user *model.User) {
+		var req service.PictureBookSpeechCheck
+		if err := decodeStrictJSON(c, &req, 1024); err != nil {
+			failBind(c, err)
+			return
+		}
+		result, err := svc.CheckPictureBookSpeech(c.Request.Context(), user.ID, c.Param("id"), req)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, result)
+	}))
 	books.PUT("/:id/progress", withUser(svc, func(c *gin.Context, user *model.User) {
 		var req service.PictureBookPosition
 		if err := decodeStrictJSON(c, &req, 1024); err != nil {

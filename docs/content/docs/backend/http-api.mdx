@@ -13,16 +13,27 @@ description: 信封、错误码与 OpenAPI
 - `readingStyle` 包含 `preset`（`warm`、`bedtime`、`lively`、`immersive`）、旁白语速 `narratorRate` 和统一角色语速 `characterRate`。可选 `roleRates` 按书稿 `roles` 的固定顺序覆盖各角色，长度须与角色数一致，省略或空数组沿用统一值。语速为 80 至 150 的整数百分比。新书默认温馨讲述 115%，未指定风格的旧书沿用 100%。可选 `pause` 取 `short`、`natural`、`long`，不传时跟随预设。手动段前停顿优先。
 - 报价和制作读取已保存的参数，每段按其说话人传入 `audioSpeed`。录音返回的 `synthesisRate` 为合成请求百分比，缺省按 100 处理。回放时按目标语速与合成语速的比值调整，阅读器个人倍速仅保存在当前浏览器。
 
+### 分句旁白与录音选择
+
+- 单人讲述的 `production.mode=single` 可带 `dialogue.solo=true`。在编辑页用 `saveDialogue` 保存相同结构。只传一个旁白音色，所有段的 `speaker` 均为 0，使用下方分段合同和 `multi=true`。整页模式仍使用 `multi=false`。
+- 每段成功后使用本机转写校对。书稿的 `speechNotes` 按录音资源键记录 `status`（matched、different、failed、unavailable、adjusted）、`text`、`issue`、`confirmed`、备选 `other` 和是否待选择 `pending`。未配置回环服务时显式标记 unavailable 并暂停自动入库。待选择、未确认的不同台词或识别失败会阻止发布。手动 `speech-check` 只读，结果可含 `issue` 和表示零星差异的 `minor`。
+- 使用 `/actions` 和当前 `revision` 免费选择。`keepTake` 和 `useTake` 带 `page` 和 `line`，分别确认当前录音、交换当前与备选录音。整页和封面的段序为 0。只允许选择服务端已保存的录音，不接收资源键。`swapPageTake` 只带正文 `page`，交换分句旁白当前页和 `pageTakes` 中的上一版。与当前分段无关的备选和校对数据不会进入阅读清单。
+
 ### 分角色配音
 
 - 角色只保存 `profile.voiceProfileId`。修改或移除声音时请回传角色列表的 `voiceVersionId`，首次从已有角色导入时使用其当前版本 ID。服务端在同一事务更新角色声音和绘本设定，基础版本冲突返回 409。旧角色的绘本音色匹配成功后，首次保存时转入统一声音档案。
 - 向 `POST /api/picture-books/:id/actions` 提交 `action=saveDialogue`、`revision`、`dialogue`，不传费用。分工的 `voices` 按旁白、书稿 roles 原顺序排列。每一页的 `pages[i]` 包含有序的 `{ end, speaker }`，speaker 是声音数组下标。end 是原文 Unicode 码点的结束偏移，不含该位置。封面以书名为原文，固定一段旁白。无字页空数组。正文每页 1–24 段，完整覆盖且不可另传文字。修改正文时，若本页分角色录音已配齐且能唯一确定只删去了一整段，保留其他段的分工、录音与播放起点，重新计算码点偏移，首段不保留段前停顿。其他文字变更清空该页分工和配音。
 - 单页及全书沿用下方报价和确认接口，另传 `multi=true`，`narratorId` 必须与已保存的旁白一致。报价中 `audioPages` 计页，`audioSegments` 和任务进度计段。重做完整页会重新合成该页，补齐时只对缺失片段报价。阅读清单用 `narration.parts[page.id]` 返回按顺序播放的片段数组。
 
-- 分角色正文页的 `narratePage` 可在报价和确认时同时传 `line`，从 0 起指定已保存的台词段。只发送、计费和替换该段，失败保留旧录音。省略时沿用整页操作。指定单段不能切换整套配音模式或旁白。
-- `setLineStart` 通过 `revision`、`page`、`line` 和 `startMs` 免费设置分角色正文中已录片段的播放起点。段序从 0 开始，毫秒数须非负且小于原录音时长，传 0 恢复从头播放。只改变书稿，重新发布后生效。此操作不传 `multi`、`maxCost` 或 `narratorId`。
+- 分段正文页的 `narratePage` 可在报价和确认时同时传 `line`，从 0 起指定已保存的台词段。只发送、计费和制作该段。已有录音时生成备选，失败保留旧录音。省略时沿用整页操作。指定单段不能切换整套配音模式或旁白。
+- `narratePage` 返回的报价包含 `speechLines`，按实际制作顺序列出段号 `line`、合成文字 `text` 和单段上限 `amount`（微积分）。服务端从书稿原文派生合成文字，合并空白、移除独立引语的外层引号、将末尾冒号或逗号换成句号。不能提交改写文本，校对仍用原文。
+- 单人讲述修复已录正文段时，报价与确认均传 `multi=true`、`page`、`line`、原 `narratorId` 和 `splitAt`。整页旁白用 `line=0`。`splitAt` 为按整页 Unicode 码点计的严格递增分界位置，必须位于指定段内部，拆后每页不超过 24 段。报价只预演，提交时校验修订号及金额，仅为新段创建任务。旧分段与录音保存在 `pageTakes`，可通过 `swapPageTake` 恢复。按现有分段补齐时省略 `splitAt`。若该页已有 `pageTakes`，也可指定缺失段的 `line` 和新的 `splitAt` 继续拆短。拆分空缺段会保留原备份和其他段的录音。
+- `setLineStarts` 使用 `revision` 和非空的 `starts` 数组一次免费调整多段录音。每项均需 `page`、`line` 和正整数 `startMs`，页和段从 0 开始，起点须小于原录音时长。只允许当前书稿中未设置起点且没有待选择备选的录音。同一段不能重复提交。仅使用动作接口，禁止报价或提交 `maxCost`。任何一项失败都不写入，成功只增加一次修订号，不发布、不扣费。恢复从头播放用单段操作。
+- `setLineStart` 通过 `revision`、`page`、`line` 和 `startMs` 免费设置已录片段的播放起点。封面页码为 0，整页旁白段序固定为 0，分句旁白和分角色段序从 0 开始。毫秒数须非负且小于原录音时长，传 0 恢复从头播放。只改变书稿，重新发布后生效。此操作不传 `multi`、`maxCost` 或 `narratorId`。
+- `POST /api/picture-books/:id/speech-check` 接受 `revision`、`page` 和 `line`，页码和段序与播放起点一致。只读取本人空闲书稿已绑定的录音，从保存的播放起点转为单声道 16 kHz WAV 并做中文识别。成功返回 `{ available: true, text }`，不计费、不保存转写、不变更版本。版本过期或正在制作返回 409。无效片段返回 400，无法解码返回 422，转写失败返回 503。
+- 本机校对依赖 FFmpeg 与 `CANVAS_WHISPER_BASE_URL` 指向的 whisper.cpp 兼容服务（例如 `http://127.0.0.1:8082`，使用 `/inference`）。只接受回环地址，不跟随重定向。未配置或指向非本机时返回 `{ available: false }`，前端仅检查声音，不调用付费转写。
 - 从第 2 段开始可在 `dialogue.pages[i][j]` 设置 `pauseMs`（100–2000 毫秒）。省略时按说话人和标点自动安排。只改停顿不清除配音。完整分角色配音随书稿发布时，阅读清单的 `pages[i].lines` 保存该版的分段、说话人编号和停顿。
-- 配音报价是授权上限。按秒计费时，每段按原文码点数除以 2 向上取整，再加 2 秒，至少预留 10 秒。单旁白每页算一段。按实测原音频时长逐段向上取整到秒结算。按次计费仍按实际请求数报价。播放时调整响度和停顿不改变原音频与账单。
+- 配音报价是授权上限。按秒计费时，每段按原文码点数除以 2 向上取整，再加 2 秒，至少预留 10 秒。整页旁白每页算一段，分句旁白与分角色配音按实际段数计算。按实测原音频时长逐段向上取整到秒结算。按次计费仍按实际请求数报价。播放时调整响度和停顿不改变原音频与账单。
 - `narratePage` 保留单段上限。新确认的 `narrateBook` 在本轮 `maxCost` 内按段串行预留与结算。按秒订单可用本轮尚未结算的额度。书稿的 `work.budget` 表示本轮上限，`work.remainingBudget` 为上限减已结算费用，含当前段预留。下段预留超出剩余额度时不创建新任务，保留完成部分，重新报价只包含缺段。若已生成录音的实际费用超限则暂停核对，不重复提交。
 
 ### 单旁白

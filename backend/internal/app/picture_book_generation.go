@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -17,16 +18,23 @@ import (
 	"yingce/backend/internal/repository"
 )
 
+type bookSpeechLineQuote struct {
+	Line   int    `json:"line"`
+	Text   string `json:"text"`
+	Amount int64  `json:"amount"`
+}
+
 type bookQuote struct {
-	ReviewAmount  int64 `json:"reviewAmount,omitempty"`
-	AudioAmount   int64 `json:"audioAmount,omitempty"`
-	AuditionPage  int   `json:"auditionPage,omitempty"`
-	AudioSegments int   `json:"audioSegments,omitempty"`
-	AudioPages    int   `json:"audioPages,omitempty"`
-	Amount        int64 `json:"amount"`
-	Images        int   `json:"images"`
-	Remaining     int64 `json:"remaining"`
-	Checks        int   `json:"checks,omitempty"`
+	SpeechLines   []bookSpeechLineQuote `json:"speechLines,omitempty"`
+	ReviewAmount  int64                 `json:"reviewAmount,omitempty"`
+	AudioAmount   int64                 `json:"audioAmount,omitempty"`
+	AuditionPage  int                   `json:"auditionPage,omitempty"`
+	AudioSegments int                   `json:"audioSegments,omitempty"`
+	AudioPages    int                   `json:"audioPages,omitempty"`
+	Amount        int64                 `json:"amount"`
+	Images        int                   `json:"images"`
+	Remaining     int64                 `json:"remaining"`
+	Checks        int                   `json:"checks,omitempty"`
 }
 
 type bookBatch struct {
@@ -292,7 +300,7 @@ func (d *bookDocument) nextBookStep() {
 	switch job.Action {
 	case "narratePage", "narrateBook":
 		if len(job.Speech.Steps) == 0 {
-			if job.Batch != nil && job.Batch.Total > 0 && job.Action == "narrateBook" && !job.PauseBeforePublish && d.narrationComplete() {
+			if job.Batch != nil && job.Batch.Total > 0 && job.Action == "narrateBook" && !job.PauseBeforePublish && d.narrationComplete() && !d.speechNeedsReview(true) {
 				d.Stage = "binding"
 				return
 			}
@@ -516,6 +524,11 @@ func (s *Service) submitBookStep(asset *model.Asset, d *bookDocument) error {
 }
 
 func (s *Service) pictureBookWorker(ctx context.Context) {
+	// 本机转写耗时可达数秒，不能挡住其他书稿的插画和配音任务。一本书同时只推进一步。
+	var active sync.Map
+	var workers sync.WaitGroup
+	capacity := make(chan struct{}, 4)
+	defer workers.Wait()
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -535,15 +548,27 @@ func (s *Service) pictureBookWorker(ctx context.Context) {
 				if ctx.Err() != nil {
 					return
 				}
-				if err := s.advanceBook(asset); err != nil {
-					slog.Warn("绘本任务未推进", "id", asset.ID, "error", err)
+				if _, busy := active.LoadOrStore(asset.ID, true); busy {
+					continue
 				}
+				select {
+				case capacity <- struct{}{}:
+				case <-ctx.Done():
+					return
+				}
+				workers.Go(func() {
+					defer func() { <-capacity }()
+					defer active.Delete(asset.ID)
+					if err := s.advanceBook(ctx, asset); err != nil && ctx.Err() == nil {
+						slog.Warn("绘本任务未推进", "id", asset.ID, "error", err)
+					}
+				})
 			}
 		}
 	}
 }
 
-func (s *Service) advanceBook(asset model.Asset) error {
+func (s *Service) advanceBook(ctx context.Context, asset model.Asset) error {
 	var d bookDocument
 	if err := json.Unmarshal([]byte(asset.PayloadJSON), &d); err != nil {
 		return err
@@ -619,7 +644,10 @@ func (s *Service) advanceBook(asset model.Asset) error {
 		err = BadAuthRequest("本次生成未完成，请在任务中心查看原因")
 	}
 	if err == nil && d.Stage == "narrating" {
-		err = s.applyBookSpeech(asset.UserID, &d, task)
+		err = s.applyBookSpeech(ctx, asset.UserID, &d, task)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err == nil {
 			d.Job.Speech.Steps = d.Job.Speech.Steps[1:]
 		}

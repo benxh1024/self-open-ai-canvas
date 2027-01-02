@@ -117,7 +117,7 @@ func TestPictureBookRoles(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		if e = s.advanceBook(*asset); e != nil {
+		if e = s.advanceBook(t.Context(), *asset); e != nil {
 			t.Fatal(e)
 		}
 		asset, pending, e := s.roleForUser("owner", next.ID)
@@ -141,7 +141,7 @@ func TestPictureBookRoles(t *testing.T) {
 		if e = db.Model(&model.BillingOrder{}).Where("id = ?", task.BillingOrderID).Updates(map[string]any{"status": model.BillingStatusSettled, "actual_amount_microcredits": amount}).Error; e != nil {
 			t.Fatal(e)
 		}
-		if e = s.advanceBook(*asset); e != nil {
+		if e = s.advanceBook(t.Context(), *asset); e != nil {
 			t.Fatal(e)
 		}
 		_, ready, e := s.roleForUser("owner", next.ID)

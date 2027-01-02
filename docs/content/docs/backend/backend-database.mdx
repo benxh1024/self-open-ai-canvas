@@ -7,7 +7,9 @@ description: 影策后端核心持久化表与状态边界
 
 ## 个人绘本
 
-书稿和成书的 `narration.parts[pageId]` 录音片段可保存 `startMs`。播放先跳过原始录音开头的指定毫秒数，再处理静音与语速。省略时从头播放。重新合成成功会替换片段并清除旧起点，失败保留原片段及起点。资源、原始时长和账单不随起点调整，无需迁移。
+书稿和成书的 `narration.clips[pageId]` 和 `narration.parts[pageId]` 录音片段均可保存 `startMs`。播放先跳过原始录音开头的指定毫秒数，再处理静音与语速。省略时从头播放。备选与当前录音分别保留语速和起点，切换不改原始资源和账单。
+
+分句旁白使用 `dialogue.solo=true`、单元素 `voices` 和分段录音 `parts`。书稿 `assets.payload_json.speechNotes` 按录音资源键保存自动校对结果、确认状态和可选的另一条录音。调整单旁白分句时，`pageTakes[pageId]` 可保留上一版分段与对应录音。这些书稿资源参与归属校验和引用保护，成书 JSON 只写入已选的完整录音与播放分段。无需迁移或回填。回退前应停写并备份，旧版本编辑书稿可能丢失校对与备选信息。
 
 整本制作复用书稿 JSON 的 `job`。已授权的后续阶段保存在 `job.next`，与当前步骤的结果一同提交。`batch.total` 统计组合任务数。仅试听时只保存该页任务。核对提示或任务失败会停止后续执行，待选旁白 `plannedNarrator`、风格和分工保留在书稿中。无需表结构迁移，回退前需完成在途任务，旧服务不能处理后续阶段。
 
@@ -19,7 +21,7 @@ description: 影策后端核心持久化表与状态边界
 
 书稿和版本 JSON 的 `readingStyle` 保存预设、旁白与角色默认语速、可选的逐角色语速数组 `roleRates` 和自动段间停顿 `pause`。数组与书稿的角色顺序一致。制作计划的每一步和成功录音都记录 `synthesisRate`，以便同页混用不同合成语速的音频。旧录音没有该值时按 100% 播放。个人倍速仅在浏览器保存。
 
-单旁白使用 `assets.payload_json.narration` 保存音色和按页 ID 索引的 `clips`。片段保存 `storageKey`、合成语速和已知的 `durationMs`，音频走现有资源存储和引用检查。制作期间 `job.speech` 记录已确认的声音、待做页及逐页费用上限，`job.taskId` 指向当前音频任务。已完成片段和下一步一起保存，切换音色在第一条新音频成功时生效。改字或改为无字页会移除对应片段。发布时只有完整的旁白才写入 `asset_versions.definition_json.narration`，历史版本保留资源引用。无需迁移或回填。回退前应完成正在执行的任务并停写备份，旧版不认识旁白任务，编辑可能丢失书稿里的旁白。
+整页旁白使用 `assets.payload_json.narration` 保存音色和按页 ID 索引的 `clips`。片段保存 `storageKey`、合成语速和已知的 `durationMs`，音频走现有资源存储和引用检查。制作期间 `job.speech` 记录已确认的声音、待做页及逐页费用上限，`job.taskId` 指向当前音频任务。已完成片段和下一步一起保存，切换音色在第一条新音频成功时生效。改字或改为无字页会移除对应片段。发布时只有完整的旁白才写入 `asset_versions.definition_json.narration`，历史版本保留资源引用。无需迁移或回填。回退前应完成正在执行的任务并停写备份，旧版不认识旁白任务，编辑可能丢失书稿里的旁白。
 
 主迁移 v136 为 `assets` 增加 `character_asset_id`。主体使用个人 `entity/character` 资产，`picture_book_role` 为内部绘本设定，部分唯一索引 `idx_book_character_identity` 保证每个主体最多一份设定。设定不重复计素材件数，内容仍计字节。设定和版本沿用原资产 ID，当前 `characterLink` 固定基础版本。已有明确关联沿用原主体，否则逐条建立基础档案及其形象与声音引用，同名不合并。书稿仅替换选角 ID，旧版本、阅读进度和作品快照保留。移出后设定标记 archived，内部资产状态为 draft，不进入素材回收站，仍保护主体和历史资源。
 

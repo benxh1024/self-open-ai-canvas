@@ -13,6 +13,7 @@ type bookLine struct {
 }
 
 type bookDialogue struct {
+	Solo   bool         `json:"solo,omitempty"`
 	Voices []string     `json:"voices"`
 	Pages  [][]bookLine `json:"pages"`
 }
@@ -49,6 +50,7 @@ func (d *bookDocument) retainOtherLines(page int, next string) bool {
 	if cut < 0 {
 		return false
 	}
+	delete(d.PageTakes, p.ID)
 	lines = slices.Delete(lines, cut, cut+1)
 	for i := cut; i < len(lines); i++ {
 		lines[i].End -= size
@@ -60,7 +62,11 @@ func (d *bookDocument) retainOtherLines(page int, next string) bool {
 }
 
 func (d *bookDocument) validateDialogue(script *bookDialogue, voices map[string]bookVoiceOption) error {
-	if len(d.Pages) != d.Idea.Count+1 || len(script.Pages) != len(d.Pages) || len(script.Voices) != len(d.Roles)+1 {
+	wantVoices := len(d.Roles) + 1
+	if script.Solo {
+		wantVoices = 1
+	}
+	if len(d.Pages) != d.Idea.Count+1 || len(script.Pages) != len(d.Pages) || len(script.Voices) != wantVoices {
 		return BadAuthRequest("请按当前书稿核对全书角色和页数")
 	}
 	for _, id := range script.Voices {
@@ -109,6 +115,11 @@ func (d *bookDocument) saveDialogue(script *bookDialogue, voices map[string]book
 	if err := d.validateDialogue(script, voices); err != nil {
 		return err
 	}
+	if n := d.Narration; n != nil && script.Solo && (n.Parts == nil || d.Dialogue.Solo) && n.Narrator.ID == script.Voices[0] {
+		d.saveSoloLines(script)
+		return nil
+	}
+	d.PageTakes = nil
 	// 台词没有独立的可写文本。保存分工时仅清除音色或分段改变的片段。
 	if n := d.Narration; n != nil && n.Parts != nil {
 		timingChanged := false

@@ -49,7 +49,7 @@ func (s *Service) planBookCompletion(user string, d *bookDocument, opt *bookProd
 		d.PlannedNarrator, d.Dialogue = "", nil
 		return first, nil
 	}
-	if opt.Mode != "single" && opt.Mode != "cast" || opt.Style == nil || opt.NarratorID == "" || (opt.Mode == "cast") != (opt.Dialogue != nil) {
+	if opt.Mode != "single" && opt.Mode != "cast" || opt.Style == nil || opt.NarratorID == "" || (opt.Mode == "cast") != (opt.Dialogue != nil && !opt.Dialogue.Solo) {
 		return nil, BadAuthRequest("请确认讲述方式、音色和朗读风格")
 	}
 	if err := opt.Style.validate(len(d.Roles)); err != nil {

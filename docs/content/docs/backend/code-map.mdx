@@ -7,7 +7,11 @@ description: 从产品功能快速定位主要代码入口
 
 ## AI 绘本
 
-- `web/src/pages/picture-books/dialogue.ts` 负责按原文初分对白、匹配声音和判断音频是否齐全。`speech-studio.tsx` 提供分工、分段与试听操作。`backend/internal/app/picture_book_dialogue.go` 校验边界并按分工变化清除失效片段。`picture_book_narration.go` 按段报价、复用、保存，阅读器依次播放同页片段。
+- `web/src/pages/picture-books/dialogue.ts` 按原文初分对白与单人讲述、匹配声音并判断音频是否齐全。`completion-modal.tsx` 和 `speech-studio.tsx` 提供分工、分段和试听操作。`speech-review.ts` 将问题段的拆分位置换算为整页码点位置，`editor.tsx` 展示逐句报价，`take-review.tsx` 对比新旧录音。
+
+- `backend/internal/app/picture_book_dialogue.go` 校验分句边界，按分工变化清除失效片段。`picture_book_takes.go` 管理按句修复、缺段拆短、录音选择、分句恢复与书稿引用清理。`picture_book_narration.go` 负责合成文字处理、按段报价、复用与保存。`picture_book_generation.go` 在发布前检查待复听状态。
+
+- `web/src/pages/picture-books/speech-check.tsx` 协调配音质量报告、按段补查、连续复听、免费优化预览和重录估价。`backend/internal/app/picture_book_narration.go` 的 `setLineStarts` 校验并应用整批起点，`picture_books.go` 统一提交书稿。`speech-review.ts` 根据 `speech-audio.ts` 的帧能量分析起音、尾音、静音和响度，结合转写结果安排复听顺序。`narration.tsx` 区分播放完成与中断。服务端 `backend/internal/app/picture_book_speech_check.go` 核对录音归属与版本，复用 `task_timeline.go` 和 `transcription_whisper.go` 的本机转写流程。
 
 - `backend/internal/database/book_character_identity.go` 迁移已有角色和书稿。新建与迁移共用 `backend/internal/assets/character.go` 组装基础档案、形象和声音。`backend/internal/app/picture_book_roles.go` 用主体 ID 读取绘本设定并管理移出与恢复。`backend/internal/repository/asset_library.go` 负责素材库绘本角色筛选。
 

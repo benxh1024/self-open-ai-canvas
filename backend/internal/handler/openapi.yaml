@@ -224,7 +224,7 @@ paths:
       tags: [assets]
       summary: 读取本人最新书稿和后台制作进度
       responses:
-        '200': { description: 书稿含 revision、stage、page、pages、idea、spent 和可选的 error、family、archived、publishedHold、work。work 含 action（finish、review、narratePage 或 narrateBook）、done、total 和可选 remainingSeconds。整书配音共用本轮上限 budget，remainingBudget 为扣除已结算费用后的额度，含当前预留，均以微积分计。页面可含 wordless、checkImage、safetyHold、props（name、holder、state、visible）和 review（issue、suggestion、severity、kept）。问题等级为 critical、major 或 minor }
+        '200': { description: 书稿含 revision、stage、page、pages、idea、spent 和可选的 error、family、archived、publishedHold、work。speechNotes 按录音资源键保存本机校对状态、识别文字、提示、确认和备选录音，pageTakes 按页保存上一版旁白分句和录音，均不随成书发布。work 含 action（finish、review、narratePage 或 narrateBook）、done、total 和可选 remainingSeconds。整书配音共用本轮上限 budget，remainingBudget 为扣除已结算费用后的额度，含当前预留，均以微积分计。页面可含 wordless、checkImage、safetyHold、props（name、holder、state、visible）和 review（issue、suggestion、severity、kept）。问题等级为 critical、major 或 minor }
         '404': { $ref: '#/components/responses/Error' }
   /picture-books/{id}/copies:
     parameters:
@@ -285,6 +285,31 @@ paths:
         '400': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
+  /picture-books/{id}/speech-check:
+    parameters:
+      - { $ref: '#/components/parameters/PictureBookID' }
+    post:
+      tags: [assets]
+      summary: 本机转写本人书稿的一段已保存录音，免费且不保存结果
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revision, page, line]
+              properties:
+                revision: { type: integer, minimum: 1 }
+                page: { type: integer, minimum: 0, description: 封面为 0 }
+                line: { type: integer, minimum: 0, description: 从 0 开始，单旁白固定传 0 }
+      responses:
+        '200': { description: 本机转写可用时返回 available=true 和从播放起点识别的 text，有差异时含 issue 和可选的 minor。未配置本机服务时返回 available=false，未核对文字。 }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
   /picture-books/{id}/quote:
     parameters:
       - { $ref: '#/components/parameters/PictureBookID' }
@@ -297,7 +322,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/PictureBookAction' }
       responses:
-        '200': { description: amount 为本次微积分上限，images 为插画张数，checks 为待检查图数，audioPages 为本次配音页数，audioSegments 为分角色待制作片段数。整本组合报价包含 reviewAmount 和 audioAmount，auditionPage 是试听页码（封面 0）。remaining 为样张后插画或试听后配音的预计费用，不含在本次上限中。 }
+        '200': { description: amount 为本次微积分上限，images 为插画张数，checks 为待检查图数，audioPages 为本次配音页数，audioSegments 为分段配音待制作片段数。narratePage 返回 speechLines，按制作顺序包含 line、实际合成 text 和单段上限 amount。整本组合报价包含 reviewAmount 和 audioAmount，auditionPage 是试听页码（封面 0）。remaining 为样张后插画或试听后配音的预计费用，不含在本次上限中。 }
         '409': { $ref: '#/components/responses/Error' }
   /picture-books/{id}/actions:
     parameters:
@@ -6701,7 +6726,7 @@ components:
       required: [action, revision]
       additionalProperties: false
       properties:
-        action: { type: string, enum: [sample, finish, redraw, edit, wordless, checked, restore, publish, rewrite, accept, dismiss, review, repair, keep, keepSelected, reopen, favorite, unfavorite, archive, unarchive, select, unselect, saveDialogue, saveReadingStyle, setLineStart, narratePage, narrateBook], description: wordless 将内页改为无字页，checked 确认已核对插画。repair 按建议重画并复查一页，须先报价。keep 保留原图，reopen 重新查看。收藏、归档和亲子选书只带 action 和 revision，制作中不可整理。select 和 unselect 限未归档成书 }
+        action: { type: string, enum: [sample, finish, redraw, edit, wordless, checked, restore, publish, rewrite, accept, dismiss, review, repair, keep, keepSelected, reopen, favorite, unfavorite, archive, unarchive, select, unselect, saveDialogue, saveReadingStyle, setLineStart, setLineStarts, keepTake, useTake, swapPageTake, narratePage, narrateBook], description: wordless 将内页改为无字页，checked 确认已核对插画。repair 按建议重画并复查一页，须先报价。keep 保留原图，reopen 重新查看。收藏、归档和亲子选书只带 action 和 revision，制作中不可整理。select 和 unselect 限未归档成书 }
         readingStyle:
           type: object
           description: 仅 saveReadingStyle 提交，免费保存全书目标语速及停顿，供新合成与原录音播放使用，语速单位为百分比
@@ -6716,15 +6741,28 @@ components:
               description: 按书稿 roles 顺序指定各角色语速，不包含旁白，省略或空数组时统一使用 characterRate
               items: { type: integer, minimum: 80, maximum: 150 }
             pause: { type: string, enum: [short, natural, long], description: 自动段间停顿，省略时跟随风格，手动段前停顿优先 }
-        multi: { type: boolean, description: narratePage 或 narrateBook 使用已保存的分角色配音 }
-        line: { type: integer, minimum: 0, maximum: 23, description: 分角色正文页 narratePage 或 setLineStart 使用，按已保存分工从 0 计 }
-        startMs: { type: integer, minimum: 0, description: 仅 setLineStart 提交。指定 page 和 line 的原录音播放起点，毫秒计，须小于原时长，0 恢复原录音。免费保存到 narration.parts 对应片段，随版本发布 }
+        multi: { type: boolean, description: narratePage 或 narrateBook 使用已保存的分句旁白或分角色配音 }
+        splitAt: { type: array, minItems: 1, maxItems: 23, items: { type: integer, minimum: 1 }, description: 单人讲述按句修复。narratePage 携带 multi=true、line、原旁白音色及所选段内严格递增的整页 Unicode 码点分界位置。允许再次拆分修复中未录好的片段。报价不保存，确认后只制作拆出的新段。 }
+        line: { type: integer, minimum: 0, maximum: 23, description: 分段正文页 narratePage 或已录片段 setLineStart、keepTake、useTake 使用，整页旁白和封面为 0。swapPageTake 只传正文页码，不传 line }
+        starts:
+          type: array
+          minItems: 1
+          description: 仅 setLineStarts 使用。免费一次保存多段已试听的优化起点，不能覆盖已有起点或待选择录音，整批校验后只更新书稿。
+          items:
+            type: object
+            required: [page, line, startMs]
+            properties:
+              page: { type: integer, minimum: 0 }
+              line: { type: integer, minimum: 0, maximum: 23 }
+              startMs: { type: integer, minimum: 1, description: 小于原录音时长的毫秒数 }
+        startMs: { type: integer, minimum: 0, description: 仅 setLineStart 提交。指定 page 和 line 的原录音播放起点，毫秒计，须小于原时长，0 恢复原录音。免费保存到 narration.clips 或 narration.parts 对应片段，随版本发布 }
         dialogue:
           type: object
-          description: 仅 saveDialogue 提交，免费保存。索引 0 为旁白，其他索引按书稿 roles 顺序从 1 开始。
+          description: saveDialogue 免费保存，或由整本制作传入。索引 0 为旁白，其他索引按书稿 roles 顺序从 1 开始。
           required: [voices, pages]
           additionalProperties: false
           properties:
+            solo: { type: boolean, description: 分句旁白固定一个音色，全部 speaker 为 0 }
             voices:
               type: array
               items: { type: string, description: narrators 音色 ID，未出声角色可留空 }
@@ -6753,7 +6791,7 @@ components:
         tone: { type: string, enum: [short, playful, bedtime, interactive], description: 仅 rewrite 必填 }
         production:
           type: object
-          description: 仅用于 finish。省略时只做图文。single 和 cast 必填 narratorId 与 style，cast 另需完整 dialogue。read 不接受语音参数。
+          description: 仅用于 finish。省略时只做图文。single 和 cast 必填 narratorId 与 style，cast 另需完整 dialogue，single 可传 solo=true 的 dialogue 使用分句旁白。read 不接受语音参数。
           required: [mode]
           additionalProperties: false
           properties:

@@ -5,7 +5,7 @@ import { BookOpen, Mic, UsersRound } from "lucide-react";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { VoicePreview } from "@/components/character-voice-picker";
 import { listBookNarrators, quoteBook, type BookDraft, type BookProduction, type BookAction, type BookDialogue, type ReadingStyle } from "@/services/api/picture-books";
-import { dialogueFor } from "./dialogue";
+import { dialogueFor, soloDialogue } from "./dialogue";
 import { credits } from "./presentation";
 import { presetKeys, presetStyle, readingStyles } from "./reading-styles";
 import { pageLabel } from "./editorial";
@@ -38,6 +38,7 @@ type Props = { user: string; book: BookDraft; pending: boolean; error: Error | n
 
 export function CompletionModal({ user, book, pending, error, close, submit }: Props) {
     const [mode, setMode] = useState<BookProduction["mode"]>("read");
+    const [split, setSplit] = useState(true);
     const [review, setReview] = useState(false);
     const [pause, setPause] = useState(false);
     const [audition, setAudition] = useState(true);
@@ -57,7 +58,7 @@ export function CompletionModal({ user, book, pending, error, close, submit }: P
     const missing = names.some((_, i) => (i === 0 || (cast && used.has(i))) && !catalog.some((v) => v.id === script.voices[i]));
     const options = catalog.map((v) => ({ value: v.id, label: v.name + " · " + v.model }));
     const preview = catalog.find((v) => v.id === script.voices[listen]);
-    const production: BookProduction = mode === "read" ? { mode, review } : { mode, review, narratorId: script.voices[0], audition, style, dialogue: cast ? script : undefined };
+    const production: BookProduction = mode === "read" ? { mode, review } : { mode, review, narratorId: script.voices[0], audition, style, dialogue: cast ? script : split ? soloDialogue(book, script.voices[0]) : undefined };
     const optionsForQuote = !audio && !review ? { action: "finish" as const } : { action: "finish" as const, production };
     const action: BookAction = { ...optionsForQuote, revision: book.revision };
     const valid = !audio || (!routes.isError && !missing && !unknown);
@@ -207,6 +208,29 @@ export function CompletionModal({ user, book, pending, error, close, submit }: P
                                 <Checkbox checked={audition} onChange={(e) => setAudition(e.target.checked)}>
                                     先制作一页配音，听过再决定是否继续
                                 </Checkbox>
+                                {!cast && (
+                                    <>
+                                        <Checkbox checked={split} onChange={(e) => setSplit(e.target.checked)}>
+                                            智能分句 · 只用旁白，之后可以单句重录
+                                        </Checkbox>
+                                        {production.mode === "single" && production.dialogue && (
+                                            <details>
+                                                <summary>查看旁白分句与段数</summary>
+                                                <small>按段报价，拆分可能增加预留和实际费用。可取消分句，按整页制作。</small>
+                                                {production.dialogue.pages.slice(1).map((ls, i) =>
+                                                    ls?.map((line, j) => (
+                                                        <p key={i + "-" + j}>
+                                                            {pageLabel(i + 1)} · 第 {j + 1} 段　
+                                                            {Array.from(book.pages[i + 1].text)
+                                                                .slice(ls[j - 1]?.end ?? 0, line.end)
+                                                                .join("")}
+                                                        </p>
+                                                    )),
+                                                )}
+                                            </details>
+                                        )}
+                                    </>
+                                )}
                             </>
                         )}
                         <Checkbox checked={review} onChange={(e) => setReview(e.target.checked)}>
@@ -220,7 +244,7 @@ export function CompletionModal({ user, book, pending, error, close, submit }: P
                     </fieldset>
                     <small>
                         插画模型会收到故事和必要参考图。{review && "检查时会将各页插画和分镜发给图文模型。"}
-                        {audio && "有待核对的图文提示时先暂停配音。"}
+                        {audio && "有待核对的图文提示时先暂停配音。每段生成后免费在本机校对，台词有差异或无法核对时暂停自动入库。"}
                         {previewOnly ? "只发送试听页文字给语音模型，完成后停在书稿。" : (audio ? "将书名和正文发送给语音模型。" : "") + (pause ? "由你确认后入库。" : "无待处理提示时自动存入个人书架。")}
                     </small>
                 </div>

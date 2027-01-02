@@ -22,10 +22,13 @@ export type BookCard = BookSummary & { cover: string; count: number; favorite: b
 export type OrganizeBook = "favorite" | "unfavorite" | "archive" | "unarchive" | "select" | "unselect";
 type ReadingPage = { lines?: DialogueLine[]; wordless?: boolean; id: string; text: string; storageKey: string };
 export type BookNarrator = { managed?: boolean; previewTitle?: string; previewStorageKey?: string; profileId?: string; id: string; name: string; model: string };
+export type BookLineStart = { page: number; line: number; startMs: number };
 export type BookAudio = { storageKey: string; durationMs?: number; synthesisRate?: number; startMs?: number };
 export type BookNarration = { narrator: BookNarrator; clips: Record<string, BookAudio>; parts?: Record<string, BookAudio[]> };
 export type DialogueLine = { end: number; speaker: number; pauseMs?: number };
-export type BookDialogue = { voices: string[]; pages: (DialogueLine[] | null)[] };
+export type SpeechNote = { status?: "matched" | "different" | "failed" | "unavailable" | "adjusted"; text?: string; issue?: string; confirmed?: boolean; pending?: boolean; other?: BookAudio };
+export type TakeAction = { action: "useTake" | "keepTake"; page: number; line: number } | { action: "swapPageTake"; page: number };
+export type BookDialogue = { solo?: boolean; voices: string[]; pages: (DialogueLine[] | null)[] };
 export type ReadingStyle = { preset: "warm" | "bedtime" | "lively" | "immersive"; narratorRate: number; characterRate: number; roleRates?: number[]; pause?: "short" | "natural" | "long" };
 export type ReadingBook = { readingStyle?: ReadingStyle; narration?: BookNarration; id: string; title: string; format: number; version: number; language: string; pages: ReadingPage[]; progress?: ReadingProgress };
 export type ReviewSeverity = "critical" | "major" | "minor";
@@ -41,6 +44,8 @@ export type DraftPage = ReadingPage & {
     notice?: string;
 };
 export type BookDraft = BookSummary & {
+    speechNotes?: Record<string, SpeechNote>;
+    pageTakes?: Record<string, { lines: DialogueLine[]; parts: BookAudio[] }>;
     plannedNarrator?: string;
     readingStyle?: ReadingStyle;
     dialogue?: BookDialogue;
@@ -58,17 +63,21 @@ export type BookDraft = BookSummary & {
 export type RewriteTone = "short" | "playful" | "bedtime" | "interactive";
 export type BookProduction = { review: boolean } & ({ mode: "read" } | { mode: "single" | "cast"; narratorId: string; audition: boolean; style: ReadingStyle; dialogue?: BookDialogue });
 export type BookAction = {
+    starts?: BookLineStart[];
     production?: BookProduction;
     startMs?: number;
     readingStyle?: ReadingStyle;
     line?: number;
+    splitAt?: number[];
     multi?: boolean;
     dialogue?: BookDialogue;
     narratorId?: string;
     action:
         | OrganizeBook
         | "saveReadingStyle"
+        | TakeAction["action"]
         | "setLineStart"
+        | "setLineStarts"
         | "saveDialogue"
         | "narratePage"
         | "narrateBook"
@@ -96,7 +105,18 @@ export type BookAction = {
     tone?: RewriteTone;
     pauseBeforePublish?: boolean;
 };
-export type BookQuote = { reviewAmount?: number; audioAmount?: number; auditionPage?: number; audioSegments?: number; audioPages?: number; amount: number; images: number; remaining: number; checks?: number };
+export type BookQuote = {
+    speechLines?: { line: number; text: string; amount: number }[];
+    reviewAmount?: number;
+    audioAmount?: number;
+    auditionPage?: number;
+    audioSegments?: number;
+    audioPages?: number;
+    amount: number;
+    images: number;
+    remaining: number;
+    checks?: number;
+};
 
 export type CharacterLink = { id: string; versionId: string };
 export type RoleLinkChange = { characterLink: CharacterLink };
@@ -177,8 +197,11 @@ export function readBook(id: string, signal: AbortSignal, family = false) {
 export function saveBookPosition(id: string, position: BookPosition) {
     return http.put<ReadingProgress>(path(id) + "/progress", position);
 }
-export function quoteBook(id: string, action: BookAction) {
-    return http.post<BookQuote>(path(id) + "/quote", action);
+export function checkBookSpeech(id: string, revision: number, page: number, line: number, signal: AbortSignal) {
+    return http.post<{ available: false } | { available: true; text: string; issue?: string; minor?: boolean }>(path(id) + "/speech-check", { revision, page, line }, { signal, timeout: 65000 });
+}
+export function quoteBook(id: string, action: BookAction, signal?: AbortSignal) {
+    return http.post<BookQuote>(path(id) + "/quote", action, { signal });
 }
 export function updateBook(id: string, action: BookAction) {
     return http.post<BookDraft>(path(id) + "/actions", action);
